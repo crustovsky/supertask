@@ -1,0 +1,20 @@
+# Everything but main() is a library, so that the model and the window can
+# be built into tests as well as into the program.
+qt_add_library(supertask_app STATIC
+  bench.cpp
+  config.cpp
+  theme.cpp
+  format.cpp
+  instance.cpp
+  worker.cpp
+  processmodel.cpp
+  messagebar.cpp
+  processestab.cpp
+  mainwindow.cpp
+)
+target_link_libraries(supertask_app PUBLIC supertask_core Qt6::Widgets)
+
+qt_add_executable(supertask main.cpp)
+target_compile_definitions(supertask PRIVATE SUPERTASK_VERSION="${PROJECT_VERSION}")
+target_link_libraries(supertask PRIVATE supertask_app)
+install(TARGETS supertask RUNTIME DESTINATION bin)

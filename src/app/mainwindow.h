@@ -1,0 +1,45 @@
+// The one toplevel window. It owns the worker thread and decides when a
+// sample is taken: never while hidden, never while Ctrl is held.
+#pragma once
+
+#include "config.h"
+#include "core/snapshot.h"
+
+#include <QMainWindow>
+#include <QSettings>
+#include <QThread>
+#include <QTimer>
+
+class ProcessesTab;
+class QTabWidget;
+class Worker;
+
+class MainWindow : public QMainWindow {
+    Q_OBJECT
+public:
+    explicit MainWindow(const Config& config);
+    ~MainWindow() override;
+
+    void comeForward();
+    void say(const QString& message);
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+    void closeEvent(QCloseEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
+private:
+    void requestSample();
+    void onSampled(const core::SnapshotPtr& snapshot);
+    bool paused() const;
+
+    QSettings m_state;
+    QThread m_thread;
+    Worker* m_worker;
+    QTabWidget* m_tabs;
+    ProcessesTab* m_processes;
+    QTimer m_timer;
+    int m_samples = 0;
+    bool m_pending = false;
+    bool m_painted = false;
+};

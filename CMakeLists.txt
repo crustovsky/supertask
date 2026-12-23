@@ -15,7 +15,7 @@ option(SUPERTASK_WERROR "Treat compiler warnings as errors" OFF)
 
 # DBus joins with the Services tab. Every library linked is loaded before the
 # first frame, so none is linked ahead of the code that needs it.
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets)
+find_package(Qt6 6.10 REQUIRED COMPONENTS Core Gui Widgets)
 qt_standard_project_setup()
 
 add_compile_options(-Wall -Wextra -Wpedantic)
@@ -25,9 +25,10 @@ endif()
 include_directories(${CMAKE_SOURCE_DIR}/src)
 
 add_subdirectory(src/core)
+add_subdirectory(src/app)
 
 if(BUILD_TESTING)
-  find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
+  find_package(Qt6 6.10 REQUIRED COMPONENTS Test)
   enable_testing()
   add_subdirectory(tests)
 endif()
