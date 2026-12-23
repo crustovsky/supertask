@@ -1,0 +1,392 @@
+#include "core/desktop.h"
+#include "core/grouping.h"
+#include "core/hyprland.h"
+#include "core/procfs.h"
+#include "core/sampler.h"
+#include "core/signal.h"
+#include "core/snapshot.h"
+#include "core/systemdunit.h"
+
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include <csignal>
+
+#include <unistd.h>
+
+using namespace core;
+
+namespace {
+
+const char statLine[] = "4242 (Web Content (x)) S 100 4242 4242 0 -1 4194304 1 2 3 4 60 55 0 0 20 -5 9 0 2000 "
+                        "1000000 3500 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 3 0 0 0 0 0\n";
+
+Process process(int pid, int ppid, uint uid, const QByteArray& cgroup, quint64 start = 0)
+{
+    Process p;
+    p.pid = pid;
+    p.ppid = ppid;
+    p.uid = uid;
+    p.cgroup = cgroup;
+    p.startTime = start ? start : quint64(pid);
+    p.name = QStringLiteral("p%1").arg(pid);
+    return p;
+}
+
+const Process* find(const Sample& sample, int pid)
+{
+    for (const Process& p : sample.processes)
+        if (p.pid == pid)
+            return &p;
+    return nullptr;
+}
+
+const QByteArray user = "/user.slice/user-1000.slice/user@1000.service";
+
+} // namespace
+
+class TestCore : public QObject {
+    Q_OBJECT
+private slots:
+    void statLineIsParsed()
+    {
+        const auto s = parseStat(statLine);
+        QVERIFY(s);
+        QCOMPARE(s->pid, 4242);
+        QCOMPARE(s->comm, QByteArray("Web Content (x)"));
+        QCOMPARE(s->state, 'S');
+        QCOMPARE(s->ppid, 100);
+        QCOMPARE(s->utime, 60u);
+        QCOMPARE(s->stime, 55u);
+        QCOMPARE(s->priority, 20);
+        QCOMPARE(s->nice, -5);
+        QCOMPARE(s->startTime, 2000u);
+        QVERIFY(!s->kernelThread());
+        QVERIFY(parseStat("2 (kthreadd) S 0 0 0 0 -1 2129984 0 0 0 0 0 5 0 0 20 0 1 0 2 0 0\n")->kernelThread());
+    }
+
+    void statLineCutShortIsRefused()
+    {
+        const QByteArray whole(statLine);
+        // Cut anywhere up to and inside the start time: never a value.
+        const qsizetype startTimeEnd = whole.indexOf(" 2000 ") + 5;
+        for (qsizetype length = 0; length < startTimeEnd; ++length)
+            QVERIFY2(!parseStat(QByteArrayView(whole).first(length)), qPrintable(QString::number(length)));
+        QVERIFY(!parseStat(""));
+        QVERIFY(!parseStat("garbage"));
+        QVERIFY(!parseStat("12 (a) S x 1 1 0 -1 0 0 0 0 0 1 1 0 0 20 0 1 0 5 0 0\n"));
+        QVERIFY(!parseStat(") 12 ( S 1 1 1 0 -1 0 0 0 0 0 1 1 0 0 20 0 1 0 5 0 0\n"));
+    }
+
+    void statmIsParsed()
+    {
+        const auto m = parseStatm("250000 3500 1000 100 0 5000 0\n");
+        QVERIFY(m);
+        QCOMPARE(m->resident, 3500u);
+        QCOMPARE(m->shared, 1000u);
+        QVERIFY(!parseStatm(""));
+        QVERIFY(!parseStatm("250000 3500 10")); // shared may be cut
+        QVERIFY(!parseStatm("250000 x 1000 100 0 5000 0\n"));
+        QVERIFY(!parseStatm("250000 10 1000 100 0 5000 0\n")); // more shared than resident
+    }
+
+    void ioIsParsed()
+    {
+        const QByteArray text = "rchar: 1\nwchar: 2\nsyscr: 3\nsyscw: 4\nread_bytes: 1501000\nwrite_bytes: 502000\n"
+                                "cancelled_write_bytes: 77\n";
+        const auto io = parseIo(text);
+        QVERIFY(io);
+        QCOMPARE(io->readBytes, 1501000u);
+        QCOMPARE(io->writeBytes, 502000u); // not the cancelled ones
+        QVERIFY(!parseIo(text.first(text.indexOf("write_bytes: 502") + 16))); // cut inside the number
+        QVERIFY(!parseIo("read_bytes: many\nwrite_bytes: 1\n"));
+        QVERIFY(!parseIo(""));
+    }
+
+    void cpuTotalIsParsed()
+    {
+        const auto t = parseCpuTotal("cpu  300 0 200 1300 200 0 0 0 50 60\ncpu0 1 2 3 4\n");
+        QVERIFY(t);
+        QCOMPARE(t->total, 2000u); // guest time is inside user already
+        QCOMPARE(t->idle, 1500u);  // idle and iowait
+        QVERIFY(!parseCpuTotal("cpu  300 0 200 13")); // no newline: maybe cut
+        QVERIFY(!parseCpuTotal("cpu  300 0\n"));
+        QVERIFY(!parseCpuTotal("cpu0 1 2 3 4 5\n"));
+        QVERIFY(!parseCpuTotal("cpu  1 2 x 4\n"));
+    }
+
+    void memInfoIsParsed()
+    {
+        const auto m = parseMemInfo("MemTotal:       16000000 kB\nMemFree: 5 kB\nMemAvailable:   10000000 kB\n");
+        QVERIFY(m);
+        QCOMPARE(m->total, 16000000ull * 1024);
+        QCOMPARE(m->available, 10000000ull * 1024);
+        QVERIFY(!parseMemInfo("MemTotal:       16000000 kB\nMemFree: 5 kB\nMemAvailable:   100"));
+        QVERIFY(!parseMemInfo("MemTotal: 1 kB\nMemAvailable: 2 kB\n"));
+        QVERIFY(!parseMemInfo(""));
+    }
+
+    void cgroupAndCmdLine()
+    {
+        QCOMPARE(parseCgroup("0::/user.slice/a.scope\n"), QByteArray("/user.slice/a.scope"));
+        QCOMPARE(parseCgroup("1:name=systemd:/x\n0::/y\n"), QByteArray("/y"));
+        QCOMPARE(parseCgroup("0::/cut"), QByteArray());
+        QCOMPARE(parseCgroup(""), QByteArray());
+
+        const CmdLine c = parseCmdLine(QByteArrayView("/usr/bin/kitty\0--single-instance\0", 33));
+        QCOMPARE(c.text, QStringLiteral("/usr/bin/kitty --single-instance"));
+        QCOMPARE(c.program, QStringLiteral("kitty"));
+        QCOMPARE(parseCmdLine("").text, QString());
+        QCOMPARE(parseCmdLine("bash").program, QStringLiteral("bash"));
+    }
+
+    void units()
+    {
+        const QByteArray scope = user + "/app.slice/app-graphical.slice/app-Hyprland-kitty-abc123.scope";
+        QCOMPARE(unitOf(scope), QByteArray("app-Hyprland-kitty-abc123.scope"));
+        QVERIFY(inAppSlice(scope));
+        QVERIFY(isAppUnit(scope));
+        QCOMPARE(appIdOf(scope), QStringLiteral("kitty"));
+        QCOMPARE(appIdOf(user + "/app.slice/app-arch\\x2dupdate\\x2dtray@autostart.service"),
+                 QStringLiteral("arch-update-tray"));
+        QCOMPARE(appIdOf(user + "/app.slice/app-org.kde.dolphin@12ab.service"), QStringLiteral("org.kde.dolphin"));
+        QCOMPARE(appIdOf(user + "/app.slice/app-firefox.service"), QStringLiteral("firefox"));
+
+        const QByteArray plain = user + "/app.slice/syncthing.service";
+        QVERIFY(inAppSlice(plain));
+        QVERIFY(!isAppUnit(plain));
+        QCOMPARE(appIdOf(plain), QString());
+        QVERIFY(!inAppSlice(user + "/session.slice/pipewire.service"));
+        QVERIFY(!inAppSlice(user + "/app.slice"));
+        QVERIFY(isManager(user + "/init.scope"));
+        QVERIFY(isManager("/init.scope"));
+        QVERIFY(!isManager(scope));
+        QCOMPARE(unitOf("/"), QByteArray());
+        QCOMPARE(unitOf(""), QByteArray());
+    }
+
+    void hyprlandClients()
+    {
+        const auto windows = parseClients(R"([
+            {"address":"0x1","mapped":true,"class":"kitty","title":"a","pid":200,"xwayland":false},
+            {"address":"0x2","mapped":false,"class":"ghost","pid":7},
+            {"address":"0x3","mapped":true,"class":"nopid","pid":-1},
+            {"address":"0x4","class":"firefox","pid":300}])");
+        QVERIFY(windows);
+        QCOMPARE(windows->size(), size_t(2));
+        QCOMPARE(windows->at(0).pid, 200);
+        QCOMPARE(windows->at(0).windowClass, QStringLiteral("kitty"));
+        QCOMPARE(windows->at(1).pid, 300);
+        QVERIFY(parseClients("[]"));
+        QVERIFY(!parseClients(""));
+        QVERIFY(!parseClients("unknown request"));
+        QVERIFY(!parseClients("[{\"pid\":200,\"class\":\"ki"));
+        QVERIFY(!queryWindows("/nonexistent/socket").known);
+        QVERIFY(!queryWindows("").known);
+    }
+
+    void desktopEntries()
+    {
+        const auto entry = parseDesktopEntry("# comment\n[Desktop Entry]\nType=Application\nName=Firefox\n"
+                                             "Name[pl]=Lis\nIcon=firefox\nExec=/usr/lib/firefox/firefox %u\n"
+                                             "StartupWMClass=Navigator\n\n[Desktop Action new]\nName=New Window\n");
+        QVERIFY(entry);
+        QCOMPARE(entry->name, QStringLiteral("Firefox"));
+        QCOMPARE(entry->icon, QStringLiteral("firefox"));
+        QCOMPARE(entry->wmClass, QStringLiteral("Navigator"));
+        QCOMPARE(entry->program, QStringLiteral("firefox"));
+        QVERIFY(!parseDesktopEntry("[Desktop Entry]\nType=Link\nName=Somewhere\n"));
+        QVERIFY(!parseDesktopEntry("[Desktop Entry]\nType=Application\n"));
+        QVERIFY(!parseDesktopEntry("Name=Loose\nType=Application\n"));
+        QVERIFY(!parseDesktopEntry(""));
+        QVERIFY(!parseDesktopEntry("[Desktop Entry]\nType=Applica"));
+
+        QTemporaryDir home, system;
+        auto write = [](const QString& path, const QByteArray& text) {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(text);
+        };
+        write(system.filePath("org.kde.dolphin.desktop"), "[Desktop Entry]\nType=Application\nName=Dolphin\nExec=dolphin\n");
+        write(system.filePath("kitty.desktop"), "[Desktop Entry]\nType=Application\nName=kitty\nIcon=kitty\nExec=kitty\n");
+        write(home.filePath("kitty.desktop"), "[Desktop Entry]\nType=Application\nName=My Kitty\nExec=env kitty\n");
+        write(system.filePath("wrapper.desktop"), "[Desktop Entry]\nType=Application\nName=Wrapped\nExec=kitty -e top\n");
+        write(system.filePath("broken.desktop"), "\x01\x02 not an entry");
+        const DesktopIndex index = DesktopIndex::load({home.path(), system.path(), QStringLiteral("/nonexistent")});
+        QCOMPARE(index.find(QStringLiteral("kitty"))->name, QStringLiteral("My Kitty")); // the user's wins
+        QCOMPARE(index.find(QStringLiteral("KITTY"))->name, QStringLiteral("My Kitty"));
+        QCOMPARE(index.find(QStringLiteral("org.kde.dolphin"))->name, QStringLiteral("Dolphin"));
+        QCOMPARE(index.find(QStringLiteral("dolphin"))->name, QStringLiteral("Dolphin"));
+        QVERIFY(!index.find(QStringLiteral("nothing")));
+        QVERIFY(!index.find(QString()));
+    }
+
+    void samplerTurnsTwoReadsIntoRates()
+    {
+        Sampler sampler(FIXTURES "/proc-a");
+        SampleOptions options;
+        const Sample first = sampler.sample(1'000'000'000, options);
+        QCOMPARE(first.processes.size(), size_t(6)); // kthreadd is left out
+        QVERIFY(!find(first, 2));
+        QVERIFY(!first.system.cpu); // one read has no rates
+        QCOMPARE(first.system.memory->total - first.system.memory->available, 4000000ull * 1024);
+        const Process* kitty = find(first, 200);
+        QVERIFY(kitty);
+        QVERIFY(!kitty->cpu);
+        QVERIFY(!kitty->disk);
+        QCOMPARE(*kitty->memory, 2000ull * quint64(sysconf(_SC_PAGESIZE)));
+        QCOMPARE(kitty->cmdline, QStringLiteral("/usr/bin/kitty --single-instance"));
+        QCOMPARE(kitty->uid, uint(getuid()));
+        QCOMPARE(find(first, 300)->name, QStringLiteral("Web Content (x)"));
+        // 15 bytes of name that are the head of the program's name.
+        QCOMPARE(find(first, 400)->name, QStringLiteral("xdg-desktop-portal-hyprland"));
+
+        sampler.setRoot(FIXTURES "/proc-b");
+        const Sample second = sampler.sample(3'000'000'000, options); // two seconds later
+        QCOMPARE(*second.system.cpu, 30.0);
+        kitty = find(second, 200);
+        QCOMPARE(*kitty->cpu, 10.0);         // 100 of the machine's 1000 ticks
+        QCOMPARE(*kitty->disk, 1'000'000.0); // 2,000,000 bytes in two seconds
+        QCOMPARE(*kitty->memory, 2500ull * quint64(sysconf(_SC_PAGESIZE)));
+        QCOMPARE(*find(second, 1)->cpu, 0.0);
+        QVERIFY(!find(second, 1)->disk); // no io file: blank, not 0
+        // PID 201 is another process now: no rate across the two.
+        QCOMPARE(find(second, 201)->name, QStringLiteral("sleep"));
+        QVERIFY(!find(second, 201)->cpu);
+        QVERIFY(!find(second, 500)->cpu);
+        QVERIFY(!find(second, 600)); // vanished mid-read
+
+        // Without the disk column the file is not read, and turning the
+        // column back on starts from a blank.
+        options.disk = false;
+        QVERIFY(!find(sampler.sample(4'000'000'000, options), 200)->disk);
+        options.disk = true;
+        QVERIFY(!find(sampler.sample(5'000'000'000, options), 200)->disk);
+        QCOMPARE(*find(sampler.sample(6'000'000'000, options), 200)->disk, 0.0);
+
+        options.kernelThreads = true;
+        const Sample all = sampler.sample(7'000'000'000, options);
+        QVERIFY(find(all, 2)->kernelThread);
+        QVERIFY(!find(all, 2)->memory);
+
+        QVERIFY(Sampler("/nonexistent").sample(1, options).processes.empty());
+    }
+
+    void placing()
+    {
+        const QByteArray kittyScope = user + "/app.slice/app-graphical.slice/app-Hyprland-kitty-1.scope";
+        const std::vector<Process> ps = {
+            process(1, 0, 0, "/init.scope"),                         // 0
+            process(100, 1, 1000, user + "/init.scope"),             // 1 systemd --user
+            process(200, 100, 1000, kittyScope),                     // 2 kitty, has a window
+            process(201, 200, 1000, kittyScope),                     // 3 bash
+            process(202, 201, 1000, kittyScope),                     // 4 a GUI app started in the terminal
+            process(203, 202, 1000, kittyScope),                     // 5 its child
+            process(204, 100, 1000, kittyScope),                     // 6 reparented to systemd, same unit
+            process(300, 100, 1000, user + "/session.slice/a.service"), // 7 background
+            process(301, 300, 1000, user + "/session.slice/a.service"), // 8 its child
+            process(400, 1, 0, "/system.slice/sshd.service"),        // 9 system
+            process(401, 400, 0, "/system.slice/sshd.service"),      // 10
+            process(402, 401, 1000, "/user.slice/user-1000.slice/session-2.scope"), // 11 the user's shell under sshd
+            process(500, 100, 1000, user + "/app.slice/app-Hyprland-sunsetr-9.scope"), // 12 app unit, no window
+        };
+        Windows windows;
+        windows.known = true;
+        windows.list = {{200, QStringLiteral("kitty")}, {202, QStringLiteral("gimp")}, {200, QStringLiteral("kitty")},
+                        {99999, QStringLiteral("gone")}};
+        const auto placed = place(ps, windows, 1000);
+
+        QCOMPARE(placed[2].group, Group::Apps);
+        QVERIFY(placed[2].appRoot);
+        QCOMPARE(placed[2].parent, -1);
+        QCOMPARE(placed[2].windowClass, QStringLiteral("kitty"));
+        QCOMPARE(placed[3].parent, 2);
+        // The nearest ancestor with a window: its own app, not kitty's.
+        QVERIFY(placed[4].appRoot);
+        QCOMPARE(placed[4].parent, -1);
+        QCOMPARE(placed[5].parent, 4);
+        // No ancestor with a window, but the unit has one: the oldest.
+        QCOMPARE(placed[6].group, Group::Apps);
+        QCOMPARE(placed[6].parent, 2);
+        QVERIFY(!placed[6].appRoot);
+
+        QCOMPARE(placed[1].group, Group::Background);
+        QCOMPARE(placed[7].group, Group::Background);
+        QCOMPARE(placed[7].parent, -1); // not nested under the manager
+        QCOMPARE(placed[8].parent, 7);
+        QCOMPARE(placed[0].group, Group::System);
+        QCOMPARE(placed[9].parent, -1); // not nested under PID 1
+        QCOMPARE(placed[10].parent, 9);
+        QCOMPARE(placed[11].group, Group::Background);
+        QCOMPARE(placed[11].parent, -1); // its parent is in another group
+        // An app unit without a window is not an app while windows are known.
+        QCOMPARE(placed[12].group, Group::Background);
+
+        // Without a window list, app units are the apps.
+        const auto blind = place(ps, Windows(), 1000);
+        QVERIFY(blind[2].appRoot);
+        QCOMPARE(blind[4].parent, 3);
+        QCOMPARE(blind[6].parent, 2);
+        QVERIFY(blind[12].appRoot);
+        QCOMPARE(blind[7].group, Group::Background);
+
+        // Parents that point at each other must not hang the walk.
+        const std::vector<Process> loop = {process(10, 11, 1000, "/"), process(11, 10, 1000, "/"), process(12, 12, 1000, "/")};
+        QCOMPARE(place(loop, windows, 1000).size(), size_t(3));
+        QVERIFY(place({}, windows, 1000).empty());
+    }
+
+    void snapshotNamesAndGuards()
+    {
+        Sample sample;
+        sample.processes = {process(1, 0, 0, "/init.scope"), process(100, 1, 1000, user + "/init.scope"),
+                            process(150, 100, 1000, user + "/session.slice/wm.service"),
+                            process(200, 100, 1000, user + "/app.slice/app-x-kitty-1.scope"),
+                            process(201, 200, 1000, user + "/app.slice/app-x-kitty-1.scope")};
+        Windows windows;
+        windows.known = true;
+        windows.compositorPid = 150;
+        windows.list = {{200, QStringLiteral("KittyClass")}};
+        DesktopIndex index;
+        index.add(QStringLiteral("kitty"), {QStringLiteral("Kitty Terminal"), QStringLiteral("kitty-icon"), {}, {}});
+
+        const Snapshot bare = buildSnapshot(sample, windows, 1000, nullptr);
+        QVERIFY(bare.rows[3].appName.isEmpty());
+        const Snapshot named = buildSnapshot(sample, windows, 1000, &index);
+        // The class is unknown; the unit's app id finds the entry.
+        QCOMPARE(named.rows[3].appName, QStringLiteral("Kitty Terminal"));
+        QCOMPARE(named.rows[3].icon, QStringLiteral("kitty-icon"));
+        QVERIFY(named.rows[4].appName.isEmpty());
+        QVERIFY(named.rows[0].guarded);
+        QVERIFY(named.rows[1].guarded);
+        QVERIFY(named.rows[2].guarded);
+        QVERIFY(!named.rows[3].guarded);
+    }
+
+    void signalsHitOnlyTheProcessMeant()
+    {
+        QProcess child;
+        child.start(QStringLiteral("sleep"), {QStringLiteral("60")});
+        QVERIFY(child.waitForStarted());
+        const int pid = int(child.processId());
+        QFile stat(QStringLiteral("/proc/%1/stat").arg(pid));
+        QVERIFY(stat.open(QIODevice::ReadOnly));
+        const quint64 start = parseStat(stat.readAll())->startTime;
+
+        QCOMPARE(sendSignal("/proc", pid, start + 1, SIGTERM), SignalResult::Reused);
+        QVERIFY(!child.waitForFinished(200)); // nothing was sent
+        QCOMPARE(sendSignal("/proc", pid, start, SIGTERM), SignalResult::Sent);
+        QVERIFY(child.waitForFinished(5000));
+        QCOMPARE(sendSignal("/proc", pid, start, SIGTERM), SignalResult::Gone);
+        QCOMPARE(sendSignal("/proc", 1, 0, 0), SignalResult::Reused);
+        if (getuid() != 0) {
+            QFile init(QStringLiteral("/proc/1/stat"));
+            QVERIFY(init.open(QIODevice::ReadOnly));
+            QCOMPARE(sendSignal("/proc", 1, parseStat(init.readAll())->startTime, SIGCONT), SignalResult::Denied);
+        }
+    }
+};
+
+QTEST_GUILESS_MAIN(TestCore)
+#include "test_core.moc"

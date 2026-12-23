@@ -1,0 +1,33 @@
+cmake_minimum_required(VERSION 3.28)
+project(supertask VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE RelWithDebInfo)
+endif()
+
+# A package builds what it ships. Development and CI turn SUPERTASK_WERROR on.
+option(BUILD_TESTING "Build the tests (needs Qt Test)" ON)
+option(SUPERTASK_WERROR "Treat compiler warnings as errors" OFF)
+
+# DBus joins with the Services tab. Every library linked is loaded before the
+# first frame, so none is linked ahead of the code that needs it.
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets)
+qt_standard_project_setup()
+
+add_compile_options(-Wall -Wextra -Wpedantic)
+if(SUPERTASK_WERROR)
+  add_compile_options(-Werror)
+endif()
+include_directories(${CMAKE_SOURCE_DIR}/src)
+
+add_subdirectory(src/core)
+
+if(BUILD_TESTING)
+  find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
+  enable_testing()
+  add_subdirectory(tests)
+endif()
