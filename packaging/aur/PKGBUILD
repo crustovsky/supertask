@@ -9,7 +9,7 @@ pkgdesc="Task manager with the workflow of the Windows one: apps with their proc
 arch=('x86_64' 'aarch64')
 url="https://github.com/crustovsky/supertask"
 license=('MIT')
-depends=('qt6-base')
+depends=('qt6-base' 'hicolor-icon-theme')
 makedepends=('cmake' 'ninja')
 optdepends=('polkit: admin mode, and actions on system services'
             'hyprpolkitagent: the password prompt under Hyprland'

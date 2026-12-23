@@ -12,6 +12,7 @@ cd "$(dirname "$0")"
 mkdir -p "$prefix/bin" "$prefix/share/applications"
 cp bin/supertask "$prefix/bin/"
 cp share/applications/supertask.desktop "$prefix/share/applications/"
+cp -r share/icons "$prefix/share/"
 if [ "$prefix" = /usr ]; then
     mkdir -p /usr/lib/supertask /usr/share/polkit-1/actions
     cp lib/supertask/supertask-helper /usr/lib/supertask/

@@ -32,6 +32,14 @@ add_subdirectory(src/helper)
 # window. A prefix other than /usr needs both changed.
 install(FILES data/io.github.crustovsky.supertask.policy DESTINATION share/polkit-1/actions)
 install(FILES data/supertask.desktop DESTINATION share/applications)
+# The icon is for launchers and the compositor, which find it through the
+# desktop entry. The app itself never loads it: an icon theme lookup before
+# the first frame would cost more than the frame.
+foreach(size 16 22 24 32 48 64 128 256)
+  install(FILES data/icons/hicolor/${size}x${size}/apps/supertask.png
+          DESTINATION share/icons/hicolor/${size}x${size}/apps)
+endforeach()
+install(FILES data/icons/hicolor/scalable/apps/supertask.svg DESTINATION share/icons/hicolor/scalable/apps)
 
 if(BUILD_TESTING)
   find_package(Qt6 6.10 REQUIRED COMPONENTS Test)

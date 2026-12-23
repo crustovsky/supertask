@@ -73,7 +73,7 @@ jobs:
     container: archlinux:latest
     steps:
       - name: Install build dependencies
-        run: pacman -Syu --noconfirm base-devel git cmake ninja pkgconf qt6-base ttf-dejavu
+        run: pacman -Syu --noconfirm base-devel git cmake ninja pkgconf qt6-base ttf-dejavu hicolor-icon-theme
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       # makepkg refuses to run as root; the package is built from this
       # checkout, not from a release tarball, so it works without a tag.
