@@ -9,6 +9,7 @@
 #include <QAbstractButton>
 #include <QAbstractItemModelTester>
 #include <QAction>
+#include <QFile>
 #include <QLabel>
 #include <QProcess>
 #include <QSettings>
@@ -40,7 +41,12 @@ QModelIndex findPid(const QAbstractItemModel* model, qint64 pid, const QModelInd
 class TestWindow : public QObject {
     Q_OBJECT
 private slots:
-    void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
+    void initTestCase()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        QFile::remove(Config::statePath()); // what an earlier run left open is not this run's start
+    }
+    void cleanup() { QFile::remove(Config::statePath()); }
 
     void performanceTabFollowsTheDevices()
     {
@@ -214,6 +220,15 @@ private slots:
         QTest::qWait(600);
         window.grab();
         window.close();
+
+        // The next start opens on the tab this one closed on, once the
+        // first rows are in: Processes is still what is built first.
+        MainWindow again{Config()};
+        QCOMPARE(again.findChild<NavRail*>()->current(), 0);
+        QVERIFY(!again.findChild<PerformanceTab*>());
+        again.show();
+        QTRY_COMPARE_WITH_TIMEOUT(again.findChild<NavRail*>()->current(), 1, 5000);
+        QVERIFY(again.findChild<PerformanceTab*>()->isVisible());
     }
 
     void servicesRefreshInPlace()
@@ -388,7 +403,9 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(window.windowTitle(), QStringLiteral("supertask"), 5000);
         QVERIFY(!admin->isChecked());
 
-        // A helper that cannot be had: the switch stays off and the window says why.
+        // A helper that cannot be had: the switch stays off and the window
+        // says why, whichever tab is open.
+        QTest::mouseClick(window.findChild<NavRail*>()->findChildren<QAbstractButton*>().at(1), Qt::LeftButton);
         qputenv("SUPERTASK_HELPER", "/bin/false");
         QTest::mouseClick(admin, Qt::LeftButton);
         QString said;

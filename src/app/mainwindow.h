@@ -12,6 +12,7 @@
 #include <QThread>
 #include <QTimer>
 
+class MessageBar;
 class PerformanceTab;
 class ProcessesTab;
 class ServicesTab;
@@ -25,6 +26,7 @@ public:
     ~MainWindow() override;
 
     void comeForward();
+    // What concerns the window and not one tab: it shows above every tab.
     void say(const QString& message);
 
 protected:
@@ -45,6 +47,7 @@ private:
     Worker* m_worker;
     NavRail* m_nav;
     QStackedWidget* m_pages;
+    MessageBar* m_bar;
     ProcessesTab* m_processes;
     PerformanceTab* m_performance = nullptr;
     ServicesTab* m_services = nullptr;

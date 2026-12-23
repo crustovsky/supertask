@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 
 #include "bench.h"
+#include "messagebar.h"
 #include "navrail.h"
 #include "performancetab.h"
 #include "processestab.h"
@@ -10,6 +11,7 @@
 #include <QCloseEvent>
 #include <QHBoxLayout>
 #include <QStackedWidget>
+#include <QVBoxLayout>
 #include <QWindow>
 
 MainWindow::MainWindow(const Config& config)
@@ -49,11 +51,17 @@ MainWindow::MainWindow(const Config& config)
     m_nav->addPage(NavRail::Services, QStringLiteral("Services"));
     m_pages->addWidget(new QWidget(m_pages));
     m_nav->addAdminSwitch(QStringLiteral("Admin mode: see and act on every process (asks for your password)"));
+    m_bar = new MessageBar(central);
+    auto* right = new QVBoxLayout;
+    right->setContentsMargins(0, 0, 0, 0);
+    right->setSpacing(0);
+    right->addWidget(m_bar);
+    right->addWidget(m_pages, 1);
     auto* layout = new QHBoxLayout(central);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     layout->addWidget(m_nav);
-    layout->addWidget(m_pages, 1);
+    layout->addLayout(right, 1);
     setCentralWidget(central);
     connect(m_nav, &NavRail::selected, this, &MainWindow::openPage);
     resize(m_state.value(QStringLiteral("window/size"), QSize(1000, 720)).toSize());
@@ -166,10 +174,15 @@ void MainWindow::onSampled(const core::SnapshotPtr& snapshot)
     // display. SUPERTASK_TAB=performance or services opens that tab first, and
     // SUPERTASK_GRAB_AFTER=n waits for n samples, for graphs with a past.
     // SUPERTASK_BENCH_EXIT quits at the same point.
-    if (m_samples == 1 && qEnvironmentVariable("SUPERTASK_TAB") == QLatin1String("performance"))
-        m_nav->setCurrent(1);
-    if (m_samples == 1 && qEnvironmentVariable("SUPERTASK_TAB") == QLatin1String("services"))
-        m_nav->setCurrent(2);
+    // The tab open at the last close comes back, but after the first rows:
+    // only the Processes tab is built before the first frame.
+    if (m_samples == 1) {
+        const QString asked = qEnvironmentVariable("SUPERTASK_TAB");
+        const int page = asked == QLatin1String("performance") ? 1 : asked == QLatin1String("services") ? 2
+            : asked.isEmpty() ? m_state.value(QStringLiteral("window/page"), 0).toInt() : 0;
+        if (page == 1 || page == 2)
+            m_nav->setCurrent(page);
+    }
     const int after = qEnvironmentVariableIsSet("SUPERTASK_GRAB_AFTER") ? qEnvironmentVariableIntValue("SUPERTASK_GRAB_AFTER") : 2;
     if (m_samples == after) {
         const QString grabTo = qEnvironmentVariable("SUPERTASK_GRAB");
@@ -202,7 +215,7 @@ void MainWindow::comeForward()
 
 void MainWindow::say(const QString& message)
 {
-    m_processes->say(message);
+    m_bar->say(message);
 }
 
 void MainWindow::paintEvent(QPaintEvent* event)
@@ -235,6 +248,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 void MainWindow::closeEvent(QCloseEvent* event)
 {
     m_state.setValue(QStringLiteral("window/size"), size());
+    m_state.setValue(QStringLiteral("window/page"), m_pages->currentIndex());
     m_processes->saveState(m_state);
     if (m_performance)
         m_performance->saveState(m_state);
