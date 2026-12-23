@@ -46,7 +46,9 @@ run fastrefresh performance 8
 rm -f "$ini"
 
 # One instance: a second launch returns at once and the first lives on.
-timeout 30 "$BIN" > "$T/first.log" 2>&1 &
+# Started bare, not under timeout: the PID must be the app's own, or the
+# SIGKILL below would hit the wrapper and leave the app running.
+"$BIN" > "$T/first.log" 2>&1 &
 first=$!
 sleep 1
 check "second launch exits cleanly" timeout 5 "$BIN"
