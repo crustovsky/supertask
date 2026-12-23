@@ -268,3 +268,12 @@ files so that stays possible.
 - Commit messages carry the rationale. This file holds rules, not history; keep
   it under 350 lines
 - No em dashes in code, comments, docs or commits
+
+## CI and releases
+
+As in superfar. CI builds on Arch with warnings as errors and runs the
+tests and `tools/smoke.sh`, the same again under ASan and UBSan,
+`tools/tidy.sh` (a finding is fixed, or marked NOLINT with its reason), and
+the package. A release goes through `tools/release.sh`: version bump by pull
+request, tag on main, then the tarball's checksum into the PKGBUILD.
+`tools/mkpkg.sh` builds the pacman package from the checkout.
