@@ -32,10 +32,10 @@ justify its complexity cost. When two goals conflict, this order decides:
 - Local sockets (Hyprland, single instance) are plain `AF_UNIX`, not QtNetwork
 - Kernel data straight from `/proc`, `/sys` and netlink
 - NVML through `dlopen`, only on Nvidia and only when GPU data is first needed
+  (not written yet: see Open)
 
 Why Widgets and not Qt Quick: a prototype with the same 440-row tree, Qt 6.4
-under Xvfb with software GL. Compare the ratio, not the
-absolute numbers.
+under Xvfb with software GL. Compare the ratio, not the absolute numbers.
 
 | to first frame            | time   | anonymous memory |
 |---------------------------|--------|------------------|
@@ -60,7 +60,9 @@ Anything new needs a one-line justification in the commit that adds it.
 6. The first sample has no rates. Show rows at once with blank CPU cells and
    take the second sample about 250 ms later.
 7. Single instance: a second launch raises the open window. A Wayland client
-   cannot raise itself, so the second launch asks Hyprland to focus the first.
+   cannot raise itself, so the second launch asks Hyprland to focus the first:
+   as Lua (`hl.dsp.focus`) for Hyprland with a Lua config, then in the older
+   wording.
 
 ## Window
 
@@ -211,6 +213,9 @@ src/core/      QtCore only: collectors, snapshot, app grouping, history
 src/app/       Widgets: window, process tree, graphs, services
 src/helper/    root helper: core plus the request loop
 tests/         QtTest, with fixtures/ holding made-up /proc and /sys trees
+data/          desktop entry, polkit policy, icon (the SVG is the source)
+packaging/     the PKGBUILD
+tools/         bench, smoke runs, fixtures, tidy, package and release scripts
 ```
 
 - Collectors turn text or bytes into plain structs and take their root path as
@@ -220,8 +225,24 @@ tests/         QtTest, with fixtures/ holding made-up /proc and /sys trees
 - Only what is visible is collected: per-process network, GPU and disk are read
   only while their column is shown or a graph needs them
 - When the window is hidden or suspended, sampling stops
-- One toplevel window. Confirmations and errors are in-window bars
+- One toplevel window. Confirmations and errors are in-window bars: the
+  window's own above every tab, each tab's for its own matters
 - Files stay under about 600 lines
+
+Rules the first review left behind, each from a defect:
+
+- A selection is of a process (PID and start time) or a unit, not of a row.
+  When a refresh takes it away, nothing is selected: the view would hand the
+  selection, and an armed End task, to the neighbour
+- Words that come from a process, a unit or a device are plain text. Tooltips
+  are escaped and labels set to `Qt::PlainText`: Qt renders anything that looks
+  like markup, and a command line may hold an `<img>` of a FIFO
+- Graphs hold pointers into the history. Only the tab that owns the graphs
+  prunes it, after letting go of them
+- A counter first seen is recorded, not counted: a socket, a DRM client, a GPU
+  that just woke. Its total since it opened is not this interval's work
+- The view forgets expanded rows that a filter removes; the model keeps the
+  flag and the tab tells the view again when they return
 
 ## Performance budget
 
@@ -236,18 +257,22 @@ Release build, warm cache, about 400 processes, on the target machine:
 | own CPU while hidden                | 0            |
 | anonymous memory after 10 minutes   | < 25 MB      |
 
-These are targets, not measurements. `tools/bench.sh` measures them. A
-milestone is not done while it misses a gate.
+`tools/bench.sh` measures them (`--offscreen` needs no display, `--seconds
+600` for the memory gate). A change is not done while it misses a gate.
 
-## Milestones
+## Open
 
-1. **Processes:** window, tree, app grouping, filter, sorting, CPU, memory and
-   disk columns, End task button, theme, config, bench
-2. **Performance:** CPU, memory, disk, network graphs, temperatures
-3. **Admin mode:** helper, polkit policy, PKGBUILD that installs both
-4. **Services**
-5. **Per-process network**
-6. **GPU and NPU:** for the hardware recorded above
+Version 0.1 has the six milestones this file began with: processes,
+performance, admin mode, services, per-process network, GPU and NPU.
+
+- NVML for Nvidia: needs a machine with the card
+- Intel `xe`: it prints engine cycles, not nanoseconds, and is not read
+- NPU usage: amdxdna prints none per client. `gpu_metrics` on the GPU device
+  carries an NPU busy figure (amdgpu_top reads it); its layout must be taken
+  from the kernel source, not from memory
+- UDP per process: eBPF, in admin mode only
+- Never run by hand so far: `pkexec` with a password, a system unit action
+  through polkit, a session without Hyprland
 
 ## Non-goals
 
@@ -268,6 +293,18 @@ files so that stays possible.
 - Commit messages carry the rationale. This file holds rules, not history; keep
   it under 350 lines
 - No em dashes in code, comments, docs or commits
+
+## Development aids
+
+Environment variables, none of them for users:
+
+- `SUPERTASK_BENCH=1` prints timings; `SUPERTASK_BENCH_EXIT` quits after the
+  second sample
+- `SUPERTASK_GRAB=file.png` saves the window and quits, after
+  `SUPERTASK_GRAB_AFTER=n` samples; `SUPERTASK_TAB=performance|services` opens
+  that tab. With `QT_QPA_PLATFORM=offscreen` this is how screenshots are made
+- `SUPERTASK_SOCKET=path` runs beside the real instance
+- `SUPERTASK_HELPER=path` runs a helper as the user, without `pkexec`
 
 ## CI and releases
 
