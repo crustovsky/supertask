@@ -15,19 +15,25 @@ Worker::Worker()
 {
 }
 
-void Worker::sample(core::SampleOptions options)
+void Worker::sample(const Request& request)
 {
     QElapsedTimer timer;
     timer.start();
-    timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    core::Sample sample = m_sampler.sample(now.tv_sec * 1000000000LL + now.tv_nsec, options);
-    bench::value("sample-us", timer.nsecsElapsed() / 1000);
-    const core::Windows windows = core::queryWindows(m_hyprland);
-    auto snapshot = std::make_shared<core::Snapshot>(
-        core::buildSnapshot(std::move(sample), windows, m_user, m_desktop ? &*m_desktop : nullptr));
+    timespec time;
+    clock_gettime(CLOCK_MONOTONIC, &time);
+    const qint64 now = time.tv_sec * 1000000000LL + time.tv_nsec;
+
+    auto snapshot = std::make_shared<core::Snapshot>();
+    if (request.processes) {
+        core::Sample sample = m_sampler.sample(now, request.options);
+        bench::value("sample-us", timer.nsecsElapsed() / 1000);
+        const core::Windows windows = core::queryWindows(m_hyprland);
+        *snapshot = core::buildSnapshot(std::move(sample), windows, m_user, m_desktop ? &*m_desktop : nullptr);
+        bench::value("processes", (long long)snapshot->rows.size());
+    }
+    snapshot->hasProcesses = request.processes;
+    snapshot->performance = m_system.sample(now, request.detail);
     bench::value("snapshot-us", timer.nsecsElapsed() / 1000);
-    bench::value("processes", (long long)snapshot->rows.size());
     emit sampled(std::move(snapshot));
 
     // Names and icons are read after the first rows are on their way.

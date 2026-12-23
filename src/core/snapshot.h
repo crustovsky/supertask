@@ -5,6 +5,7 @@
 #include "desktop.h"
 #include "grouping.h"
 #include "sampler.h"
+#include "system.h"
 
 #include <memory>
 #include <vector>
@@ -20,8 +21,11 @@ struct Row {
 };
 
 struct Snapshot {
+    // False when the processes were not read: nothing shows them just now.
+    bool hasProcesses = true;
     std::vector<Row> rows;
     System system;
+    Performance performance;
 };
 
 using SnapshotPtr = std::shared_ptr<const Snapshot>;

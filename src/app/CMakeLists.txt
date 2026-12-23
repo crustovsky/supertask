@@ -9,7 +9,10 @@ qt_add_library(supertask_app STATIC
   worker.cpp
   processmodel.cpp
   messagebar.cpp
+  navrail.cpp
   processestab.cpp
+  graph.cpp
+  performancetab.cpp
   mainwindow.cpp
 )
 target_link_libraries(supertask_app PUBLIC supertask_core Qt6::Widgets)

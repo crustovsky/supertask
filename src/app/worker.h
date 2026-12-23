@@ -17,12 +17,19 @@ struct Target {
     QString name;
 };
 
+// What one sample must hold: only what is on screen is read.
+struct Request {
+    bool processes = true;
+    core::SampleOptions options;
+    bool detail = false; // the Performance tab shows: read /sys too
+};
+
 class Worker : public QObject {
     Q_OBJECT
 public:
     Worker();
 
-    void sample(core::SampleOptions options);
+    void sample(const Request& request);
     void signalAll(const QList<Target>& targets, int signal);
 
 signals:
@@ -32,6 +39,7 @@ signals:
 
 private:
     core::Sampler m_sampler;
+    core::SystemSampler m_system;
     std::optional<core::DesktopIndex> m_desktop;
     QByteArray m_hyprland;
     uint m_user = 0;

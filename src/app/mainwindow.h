@@ -3,16 +3,19 @@
 #pragma once
 
 #include "config.h"
+#include "core/history.h"
 #include "core/snapshot.h"
+#include "worker.h"
 
 #include <QMainWindow>
 #include <QSettings>
 #include <QThread>
 #include <QTimer>
 
+class PerformanceTab;
 class ProcessesTab;
-class QTabWidget;
-class Worker;
+class NavRail;
+class QStackedWidget;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -32,12 +35,18 @@ private:
     void requestSample();
     void onSampled(const core::SnapshotPtr& snapshot);
     bool paused() const;
+    Request request() const;
+    void openPage(int page);
 
     QSettings m_state;
     QThread m_thread;
     Worker* m_worker;
-    QTabWidget* m_tabs;
+    NavRail* m_nav;
+    QStackedWidget* m_pages;
     ProcessesTab* m_processes;
+    PerformanceTab* m_performance = nullptr;
+    core::PerfHistory m_history;
+    int m_refreshMs;
     QTimer m_timer;
     int m_samples = 0;
     bool m_pending = false;

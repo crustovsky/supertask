@@ -1,0 +1,350 @@
+#include "performancetab.h"
+
+#include "format.h"
+#include "graph.h"
+
+#include <QAbstractButton>
+#include <QGridLayout>
+#include <QLabel>
+#include <QPainter>
+#include <QScrollArea>
+#include <QSettings>
+#include <QToolButton>
+
+#include <cmath>
+
+namespace {
+
+// A row of the device list. The graph and the text are children that let
+// the mouse through, so the whole row is the button.
+class CardButton : public QAbstractButton {
+public:
+    using QAbstractButton::QAbstractButton;
+    QSize sizeHint() const override { return {230, 58}; }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        if (!isChecked() && !underMouse())
+            return;
+        QPainter painter(this);
+        QColor back = palette().color(QPalette::Highlight);
+        back.setAlphaF(isChecked() ? 0.30f : 0.12f);
+        painter.fillRect(rect(), back);
+    }
+    void enterEvent(QEnterEvent*) override { update(); }
+    void leaveEvent(QEvent*) override { update(); }
+};
+
+QString degrees(const std::optional<double>& value)
+{
+    return value ? QStringLiteral("%1 °C").arg(std::lround(*value)) : QString();
+}
+
+QString orBlank(const std::optional<double>& value, QString (*show)(double))
+{
+    return value ? show(*value) : QString();
+}
+
+} // namespace
+
+PerformanceTab::PerformanceTab(const core::PerfHistory* history, int refreshMs, QSettings& state, QWidget* parent)
+    : QWidget(parent)
+    , m_history(history)
+    , m_selected(state.value(QStringLiteral("performance/device"), QStringLiteral("cpu")).toString())
+{
+    auto* listHost = new QWidget;
+    m_list = new QVBoxLayout(listHost);
+    m_list->setContentsMargins(0, 0, 0, 0);
+    m_list->setSpacing(0);
+    m_list->addStretch(1);
+    auto* scroll = new QScrollArea(this);
+    scroll->setWidget(listHost);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setFixedWidth(250);
+
+    m_title = new QLabel(this);
+    m_title->setObjectName(QStringLiteral("title"));
+    QFont big = m_title->font();
+    big.setPointSizeF(big.pointSizeF() * 1.6);
+    m_title->setFont(big);
+    m_subtitle = new QLabel(this);
+    m_subtitle->setAlignment(Qt::AlignRight | Qt::AlignBottom);
+    m_coreToggle = new QToolButton(this);
+    m_coreToggle->setText(QStringLiteral("Cores"));
+    m_coreToggle->setCheckable(true);
+    m_coreToggle->setChecked(state.value(QStringLiteral("performance/cores"), false).toBool());
+    m_scale = new QLabel(this);
+    m_scale->setAlignment(Qt::AlignRight);
+    m_span = new QLabel(QStringLiteral("%1 seconds").arg(core::History::Capacity * refreshMs / 1000), this);
+    m_graph = new Graph(theme::GraphCpu, this);
+    m_secondCaption = new QLabel(this);
+    m_secondScale = new QLabel(this);
+    m_secondScale->setAlignment(Qt::AlignRight);
+    m_second = new Graph(theme::GraphDisk, this);
+    m_second->setTop(0, 100 * 1024);
+    m_coreBox = new QWidget(this);
+    m_coreGrid = new QGridLayout(m_coreBox);
+    m_coreGrid->setContentsMargins(0, 0, 0, 0);
+    m_coreGrid->setSpacing(4);
+    m_stats = new QLabel(this);
+    m_stats->setTextFormat(Qt::RichText);
+    m_stats->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    m_stats->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    QPalette dim = palette();
+    dim.setColor(QPalette::WindowText, theme::color(theme::Dim));
+    for (QLabel* label : {m_subtitle, m_scale, m_span, m_secondCaption, m_secondScale})
+        label->setPalette(dim);
+
+    auto* head = new QHBoxLayout;
+    head->addWidget(m_title);
+    head->addWidget(m_coreToggle, 0, Qt::AlignBottom);
+    head->addWidget(m_subtitle, 1);
+    auto* secondHead = new QHBoxLayout;
+    secondHead->addWidget(m_secondCaption);
+    secondHead->addWidget(m_secondScale, 1);
+    auto* detail = new QVBoxLayout;
+    detail->setContentsMargins(12, 10, 12, 10);
+    detail->addLayout(head);
+    detail->addWidget(m_scale);
+    detail->addWidget(m_graph, 3);
+    detail->addWidget(m_coreBox, 3);
+    detail->addWidget(m_span);
+    detail->addLayout(secondHead);
+    detail->addWidget(m_second, 2);
+    detail->addWidget(m_stats, 0);
+    auto* layout = new QHBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    layout->addWidget(scroll);
+    layout->addLayout(detail, 1);
+
+    connect(m_coreToggle, &QToolButton::toggled, this, &PerformanceTab::showDetail);
+    refresh();
+}
+
+void PerformanceTab::saveState(QSettings& state) const
+{
+    state.setValue(QStringLiteral("performance/device"), m_selected);
+    state.setValue(QStringLiteral("performance/cores"), m_coreToggle->isChecked());
+}
+
+std::vector<PerformanceTab::Device> PerformanceTab::devices() const
+{
+    const core::Performance& now = m_history->latest;
+    std::vector<Device> list;
+    list.push_back({QStringLiteral("cpu"), QStringLiteral("CPU"), theme::GraphCpu, &m_history->cpu,
+                    orBlank(now.cpu.usage, format::percent)});
+    QString memory;
+    if (const auto& m = now.memory.info)
+        memory = QStringLiteral("%1 of %2").arg(format::bytes(m->total - m->available), format::bytes(m->total));
+    list.push_back({QStringLiteral("memory"), QStringLiteral("Memory"), theme::GraphMemory, &m_history->memory, memory});
+    for (const core::DiskState& disk : now.disks) {
+        const auto it = m_history->disks.find(disk.name);
+        if (it != m_history->disks.end())
+            list.push_back({QStringLiteral("disk:") + disk.name, QStringLiteral("Disk (%1)").arg(disk.name),
+                            theme::GraphDisk, &it->second.active, orBlank(disk.active, format::percent)});
+    }
+    for (const core::NetState& net : now.nets) {
+        const auto it = m_history->nets.find(net.name);
+        if (it == m_history->nets.end())
+            continue;
+        QString value;
+        if (net.receive && net.send)
+            value = QStringLiteral("↓ %1  ↑ %2").arg(format::bitRate(*net.receive), format::bitRate(*net.send));
+        list.push_back({QStringLiteral("net:") + net.name, net.name, theme::GraphNetwork, &it->second.receive, value});
+    }
+    return list;
+}
+
+void PerformanceTab::rebuildCards(const std::vector<Device>& devices)
+{
+    for (const Card& card : m_cards)
+        delete card.button;
+    m_cards.clear();
+    for (const Device& device : devices) {
+        auto* button = new CardButton(this);
+        button->setCheckable(true);
+        button->setAutoExclusive(true);
+        auto* graph = new Graph(device.color, button);
+        graph->setCompact(true);
+        graph->setFixedSize(72, 42);
+        graph->setAttribute(Qt::WA_TransparentForMouseEvents);
+        auto* text = new QLabel(button);
+        text->setTextFormat(Qt::RichText);
+        text->setAttribute(Qt::WA_TransparentForMouseEvents);
+        auto* row = new QHBoxLayout(button);
+        row->setContentsMargins(8, 8, 8, 8);
+        row->addWidget(graph);
+        row->addWidget(text, 1);
+        m_list->insertWidget(m_list->count() - 1, button);
+        connect(button, &QAbstractButton::clicked, this, [this, id = device.id] {
+            m_selected = id;
+            showDetail();
+        });
+        m_cards.push_back({device.id, button, graph, text});
+    }
+}
+
+void PerformanceTab::refresh()
+{
+    const std::vector<Device> list = devices();
+    bool same = list.size() == m_cards.size();
+    for (size_t i = 0; same && i < list.size(); ++i)
+        same = list[i].id == m_cards[i].id;
+    if (!same)
+        rebuildCards(list);
+    bool found = false;
+    for (size_t i = 0; i < list.size(); ++i) {
+        const Device& device = list[i];
+        const Card& card = m_cards[i];
+        // A network card fits its own traffic; the others are percentages.
+        card.graph->setTop(device.color == theme::GraphNetwork ? 0 : 100, 12500);
+        card.graph->setSeries(device.history);
+        card.text->setText(QStringLiteral("<b>%1</b><br><span style='color:%2'>%3</span>")
+                               .arg(device.title.toHtmlEscaped(), theme::color(theme::Dim).name(),
+                                    device.value.toHtmlEscaped()));
+        card.button->setChecked(device.id == m_selected);
+        found |= device.id == m_selected;
+    }
+    if (!found) { // the selected drive was unplugged
+        m_selected = QStringLiteral("cpu");
+        m_cards.front().button->setChecked(true);
+    }
+    showDetail();
+}
+
+QString PerformanceTab::stats(const QList<QPair<QString, QString>>& pairs)
+{
+    // Name above value, four to a line. A value that could not be read
+    // leaves its cell out.
+    QString html = QStringLiteral("<table cellspacing='0' cellpadding='0'><tr>");
+    int column = 0;
+    for (const auto& [name, value] : pairs) {
+        if (value.isEmpty())
+            continue;
+        if (column && column % 4 == 0)
+            html += QStringLiteral("</tr><tr>");
+        html += QStringLiteral("<td style='padding:6px 28px 6px 0'><span style='color:%1'>%2</span><br>"
+                               "<span style='font-size:large'>%3</span></td>")
+                    .arg(theme::color(theme::Dim).name(), name.toHtmlEscaped(), value.toHtmlEscaped());
+        ++column;
+    }
+    return html + QStringLiteral("</tr></table>");
+}
+
+void PerformanceTab::showCores(bool grid)
+{
+    const std::vector<core::History>& cores = m_history->cores;
+    m_graph->setVisible(!grid);
+    m_coreBox->setVisible(grid);
+    if (!grid)
+        return;
+    if (m_coreGraphs.size() != cores.size()) {
+        qDeleteAll(m_coreGraphs);
+        m_coreGraphs.clear();
+        const int columns = std::max(1, int(std::ceil(std::sqrt(double(cores.size()) * 1.6))));
+        for (size_t i = 0; i < cores.size(); ++i) {
+            auto* graph = new Graph(theme::GraphCpu, m_coreBox);
+            graph->setCompact(true);
+            graph->setTop(100);
+            graph->setToolTip(QStringLiteral("CPU %1").arg(i));
+            m_coreGrid->addWidget(graph, int(i) / columns, int(i) % columns);
+            m_coreGraphs.push_back(graph);
+        }
+    }
+    for (size_t i = 0; i < cores.size(); ++i)
+        m_coreGraphs[i]->setSeries(&cores[i]);
+}
+
+void PerformanceTab::showDetail()
+{
+    const core::Performance& now = m_history->latest;
+    const bool cpu = m_selected == QLatin1String("cpu");
+    const bool disk = m_selected.startsWith(QLatin1String("disk:"));
+    const bool net = m_selected.startsWith(QLatin1String("net:"));
+    const QString name = m_selected.section(QLatin1Char(':'), 1);
+    m_coreToggle->setVisible(cpu);
+    showCores(cpu && m_coreToggle->isChecked() && !m_history->cores.empty());
+    for (QWidget* widget : std::initializer_list<QWidget*>{m_secondCaption, m_secondScale, m_second})
+        widget->setVisible(disk);
+    m_graph->setTop(100);
+    m_graph->setColor(cpu ? theme::GraphCpu : disk ? theme::GraphDisk : net ? theme::GraphNetwork : theme::GraphMemory);
+
+    if (cpu) {
+        const core::CpuState& c = now.cpu;
+        m_title->setText(QStringLiteral("CPU"));
+        m_subtitle->setText(c.model);
+        m_scale->setText(m_coreToggle->isChecked() ? QStringLiteral("% utilisation, per core")
+                                                   : QStringLiteral("% utilisation  100%"));
+        m_graph->setSeries(&m_history->cpu);
+        m_stats->setText(stats({
+            {QStringLiteral("Utilisation"), orBlank(c.usage, format::percent)},
+            {QStringLiteral("Speed"), c.mhz ? QStringLiteral("%1 GHz").arg(*c.mhz / 1000.0, 0, 'f', 2) : QString()},
+            {QStringLiteral("Temperature"), degrees(c.temperature)},
+            {QStringLiteral("Logical processors"), c.cores.empty() ? QString() : QString::number(c.cores.size())},
+            {QStringLiteral("Load (1, 5, 15 min)"),
+             c.load ? QStringLiteral("%1  %2  %3").arg(c.load->one, 0, 'f', 2).arg(c.load->five, 0, 'f', 2).arg(c.load->fifteen, 0, 'f', 2)
+                    : QString()},
+            {QStringLiteral("Up time"), c.uptime ? format::duration(*c.uptime) : QString()},
+        }));
+    } else if (m_selected == QLatin1String("memory")) {
+        m_title->setText(QStringLiteral("Memory"));
+        m_graph->setSeries(&m_history->memory);
+        m_scale->setText(QStringLiteral("In use  100%"));
+        QList<QPair<QString, QString>> pairs;
+        if (const auto& m = now.memory.info) {
+            m_subtitle->setText(format::bytes(m->total));
+            pairs = {{QStringLiteral("In use"), format::bytes(m->total - m->available)},
+                     {QStringLiteral("Available"), format::bytes(m->available)},
+                     {QStringLiteral("Cached"), format::bytes(m->cached)},
+                     {QStringLiteral("Swap"), m->swapTotal ? QStringLiteral("%1 of %2").arg(format::bytes(m->swapTotal - m->swapFree),
+                                                                                             format::bytes(m->swapTotal))
+                                                           : QString()}};
+        }
+        if (const auto& z = now.memory.zram; z && z->stored)
+            pairs << qMakePair(QStringLiteral("Zram"), QStringLiteral("%1 held in %2").arg(format::bytes(z->stored), format::bytes(z->used)));
+        m_stats->setText(stats(pairs));
+    } else if (disk || net) {
+        m_title->setText(disk ? QStringLiteral("Disk (%1)").arg(name) : name);
+    }
+    m_graph->update();
+
+    if (disk) {
+        const auto history = m_history->disks.find(name);
+        if (history == m_history->disks.end())
+            return;
+        m_graph->setSeries(&history->second.active);
+        m_second->setSeries(&history->second.read, &history->second.write);
+        m_scale->setText(QStringLiteral("Active time  100%"));
+        m_secondCaption->setText(QStringLiteral("Transfer rate: read (solid), write (dashed)"));
+        m_secondScale->setText(format::byteRate(m_second->top()));
+        for (const core::DiskState& d : now.disks) {
+            if (d.name != name)
+                continue;
+            m_subtitle->setText(d.model);
+            m_stats->setText(stats({{QStringLiteral("Active time"), orBlank(d.active, format::percent)},
+                                    {QStringLiteral("Read"), orBlank(d.read, format::byteRate)},
+                                    {QStringLiteral("Write"), orBlank(d.write, format::byteRate)},
+                                    {QStringLiteral("Temperature"), degrees(d.temperature)},
+                                    {QStringLiteral("Capacity"), d.size ? format::bytes(d.size) : QString()}}));
+        }
+    } else if (net) {
+        const auto history = m_history->nets.find(name);
+        if (history == m_history->nets.end())
+            return;
+        m_graph->setTop(0, 12500); // never finer than 100 Kbps
+        m_graph->setSeries(&history->second.receive, &history->second.send);
+        m_scale->setText(QStringLiteral("Receive (solid), send (dashed)  %1").arg(format::bitRate(m_graph->top())));
+        for (const core::NetState& n : now.nets) {
+            if (n.name != name)
+                continue;
+            m_subtitle->setText(n.state == QLatin1String("unknown") ? QString() : n.state);
+            m_stats->setText(stats({{QStringLiteral("Receive"), orBlank(n.receive, format::bitRate)},
+                                    {QStringLiteral("Send"), orBlank(n.send, format::bitRate)},
+                                    {QStringLiteral("Link speed"), n.mbps ? QStringLiteral("%1 Mbps").arg(*n.mbps) : QString()}}));
+        }
+    }
+}

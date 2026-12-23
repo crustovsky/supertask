@@ -61,6 +61,13 @@ Anything new needs a one-line justification in the commit that adds it.
 7. Single instance: a second launch raises the open window. A Wayland client
    cannot raise itself, so the second launch asks Hyprland to focus the first.
 
+## Window
+
+Pages (Processes, Performance, Services) are chosen from a narrow rail on the
+left: icons only, the name in a tooltip, as in the Windows task manager. The
+icons are drawn in code in the text colour, so they follow the theme and need
+no icon theme. "Tab" below means such a page.
+
 ## Processes tab
 
 Columns: Name, PID, CPU, Memory, Disk, Network, GPU. Optional: User, Status,

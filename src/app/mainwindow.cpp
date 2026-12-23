@@ -1,17 +1,20 @@
 #include "mainwindow.h"
 
 #include "bench.h"
+#include "navrail.h"
+#include "performancetab.h"
 #include "processestab.h"
-#include "worker.h"
 
 #include <QApplication>
 #include <QCloseEvent>
-#include <QTabWidget>
+#include <QHBoxLayout>
+#include <QStackedWidget>
 #include <QWindow>
 
 MainWindow::MainWindow(const Config& config)
     : m_state(Config::statePath(), QSettings::IniFormat)
     , m_worker(new Worker)
+    , m_refreshMs(config.refreshMs)
 {
     qRegisterMetaType<core::SnapshotPtr>("core::SnapshotPtr");
     setWindowTitle(QStringLiteral("supertask"));
@@ -25,17 +28,28 @@ MainWindow::MainWindow(const Config& config)
     m_pending = true;
     const bool kernelThreads = m_state.value(QStringLiteral("processes/kernelThreads"), false).toBool();
     QMetaObject::invokeMethod(m_worker, [worker = m_worker, kernelThreads] {
-        core::SampleOptions options;
-        options.kernelThreads = kernelThreads;
-        worker->sample(options);
+        Request first;
+        first.options.kernelThreads = kernelThreads;
+        worker->sample(first);
     });
 
-    // Only this tab is built at start. The others are built when opened.
-    m_tabs = new QTabWidget(this);
-    m_tabs->setDocumentMode(true);
-    m_processes = new ProcessesTab(m_state, m_tabs);
-    m_tabs->addTab(m_processes, QStringLiteral("Processes"));
-    setCentralWidget(m_tabs);
+    // Only the Processes page is built at start. The others are built when
+    // opened; until then an empty widget holds their place.
+    auto* central = new QWidget(this);
+    m_nav = new NavRail(central);
+    m_pages = new QStackedWidget(central);
+    m_processes = new ProcessesTab(m_state, m_pages);
+    m_nav->addPage(NavRail::Processes, QStringLiteral("Processes"));
+    m_pages->addWidget(m_processes);
+    m_nav->addPage(NavRail::Performance, QStringLiteral("Performance"));
+    m_pages->addWidget(new QWidget(m_pages));
+    auto* layout = new QHBoxLayout(central);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    layout->addWidget(m_nav);
+    layout->addWidget(m_pages, 1);
+    setCentralWidget(central);
+    connect(m_nav, &NavRail::selected, this, &MainWindow::openPage);
     resize(m_state.value(QStringLiteral("window/size"), QSize(1000, 720)).toSize());
 
     connect(m_worker, &Worker::signalled, m_processes, &ProcessesTab::signalsFailed);
@@ -61,24 +75,57 @@ void MainWindow::requestSample()
     if (m_pending || paused())
         return;
     m_pending = true;
-    QMetaObject::invokeMethod(m_worker, [worker = m_worker, options = m_processes->sampleOptions()] {
-        worker->sample(options);
-    });
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, request = request()] { worker->sample(request); });
+}
+
+Request MainWindow::request() const
+{
+    Request request;
+    request.processes = m_pages->currentWidget() == m_processes;
+    request.options = m_processes->sampleOptions();
+    request.detail = m_performance && m_pages->currentWidget() == m_performance;
+    return request;
+}
+
+void MainWindow::openPage(int page)
+{
+    if (page == 1 && !m_performance) {
+        // The history has been kept since start, so the graphs open with a past.
+        m_performance = new PerformanceTab(&m_history, m_refreshMs, m_state, m_pages);
+        QWidget* placeholder = m_pages->widget(1);
+        m_pages->removeWidget(placeholder);
+        m_pages->insertWidget(1, m_performance);
+        delete placeholder;
+    }
+    m_pages->setCurrentIndex(page);
+    requestSample(); // what this page needs is not what the last sample held
 }
 
 void MainWindow::onSampled(const core::SnapshotPtr& snapshot)
 {
     m_pending = false;
-    if (!paused())
-        m_processes->setSnapshot(snapshot);
+    // The history takes every sample, paused or not: a graph with a hole
+    // in it would lie about time.
+    m_history.push(snapshot->performance);
+    if (!paused()) {
+        if (snapshot->hasProcesses)
+            m_processes->setSnapshot(snapshot);
+        if (m_performance && m_pages->currentWidget() == m_performance)
+            m_performance->refresh();
+    }
     // The first sample has no rates. The second follows quickly so the
     // CPU and disk cells do not stay blank for a whole interval.
     if (++m_samples == 1)
         QTimer::singleShot(250, this, &MainWindow::requestSample);
     // Development aids. SUPERTASK_GRAB=file.png saves the window once it
     // has rates and names; with QT_QPA_PLATFORM=offscreen that needs no
-    // display. SUPERTASK_BENCH_EXIT quits at the same point.
-    if (m_samples == 2) {
+    // display. SUPERTASK_TAB=performance opens that tab first, and
+    // SUPERTASK_GRAB_AFTER=n waits for n samples, for graphs with a past.
+    // SUPERTASK_BENCH_EXIT quits at the same point.
+    if (m_samples == 1 && qEnvironmentVariable("SUPERTASK_TAB") == QLatin1String("performance"))
+        m_nav->setCurrent(1);
+    const int after = qEnvironmentVariableIsSet("SUPERTASK_GRAB_AFTER") ? qEnvironmentVariableIntValue("SUPERTASK_GRAB_AFTER") : 2;
+    if (m_samples == after) {
         const QString grabTo = qEnvironmentVariable("SUPERTASK_GRAB");
         if (!grabTo.isEmpty())
             grab().save(grabTo);
@@ -131,5 +178,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
 {
     m_state.setValue(QStringLiteral("window/size"), size());
     m_processes->saveState(m_state);
+    if (m_performance)
+        m_performance->saveState(m_state);
     QMainWindow::closeEvent(event);
 }
