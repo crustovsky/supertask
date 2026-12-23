@@ -314,3 +314,8 @@ tests and `tools/smoke.sh`, the same again under ASan and UBSan,
 the package. A release goes through `tools/release.sh`: version bump by pull
 request, tag on main, then the tarball's checksum into the PKGBUILD.
 `tools/mkpkg.sh` builds the pacman package from the checkout.
+
+The rules on GitHub are files in `.github/rulesets/`, applied by
+`tools/protect.sh`, the same as in superfar: main changes only through a
+pull request whose `build-test` and `packages` checks pass, and a pushed
+`v*` tag cannot be moved or deleted.
