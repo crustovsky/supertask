@@ -1,2 +1,2 @@
 # supertask
-Qt Widgets Task manager inpsired by Windows Task Manager
+Qt Widgets Task manager inspired by Windows Task Manager
