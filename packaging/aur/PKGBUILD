@@ -7,8 +7,7 @@ pkgrel=1
 pkgdesc="Task manager with the workflow of the Windows one: apps with their processes, performance graphs"
 arch=('x86_64' 'aarch64')
 url="https://github.com/crustovsky/supertask"
-# No licence is declared until the repository has a LICENSE file.
-license=('unknown')
+license=('MIT')
 depends=('qt6-base')
 makedepends=('cmake' 'ninja' 'git')
 optdepends=('polkit: admin mode'
@@ -36,4 +35,5 @@ check() {
 
 package() {
   DESTDIR="$pkgdir" cmake --install build
+  install -Dm644 supertask/LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
