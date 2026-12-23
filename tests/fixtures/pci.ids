@@ -1,0 +1,7 @@
+# A made-up extract in the format of hwdata's pci.ids.
+1002  Made Up Devices, Inc. [MUD]
+	150d  Something Else
+	150e  Strix [Radeon Made Up 880M]
+		1002 0001  A subsystem line
+1003  Next Vendor
+	150e  Wrong Vendor's Device

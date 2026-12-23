@@ -18,6 +18,8 @@ public:
     void setTop(double fixed, double floor = 0);
     // No grid: for the small graphs of the device list and the core grid.
     void setCompact(bool compact);
+    // A name in the corner, for a graph among several of a kind.
+    void setCaption(const QString& caption);
     double top() const;
 
     QSize sizeHint() const override { return {300, 120}; }
@@ -32,4 +34,5 @@ private:
     double m_fixed = 100;
     double m_floor = 0;
     bool m_compact = false;
+    QString m_caption;
 };

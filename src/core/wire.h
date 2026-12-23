@@ -22,7 +22,7 @@ struct HelperRequest {
 
 constexpr quint32 MaxRequest = 64;
 constexpr quint32 MaxReply = 16 * 1024 * 1024;
-inline const char* const HelperHello = "supertask-helper 2";
+inline const char* const HelperHello = "supertask-helper 3";
 
 QByteArray encode(const HelperRequest& request);
 // Nothing unless the payload is exactly one well-formed request: a known

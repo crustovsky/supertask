@@ -39,20 +39,29 @@ void Worker::sample(const Request& request)
     const qint64 now = time.tv_sec * 1000000000LL + time.tv_nsec;
 
     auto snapshot = std::make_shared<core::Snapshot>();
-    if (request.processes) {
+    core::Performance performance = m_system.sample(now, request.detail);
+    // What a GPU's engines do is only known per process, so with a GPU or
+    // an NPU to graph, the processes are read on the Performance tab too.
+    const bool engines = request.detail && (!performance.gpus.empty() || !performance.npus.empty());
+    if (request.processes || engines) {
+        core::SampleOptions options = request.options;
+        options.gpu |= engines;
         // In admin mode the helper reads /proc as root; the same collector,
         // so the rows are the same rows with fewer blanks.
         std::optional<core::Sample> fromHelper;
         if (m_helper.isReady())
-            fromHelper = m_helper.sample(request.options);
-        core::Sample sample = fromHelper ? std::move(*fromHelper) : m_sampler.sample(now, request.options);
+            fromHelper = m_helper.sample(options);
+        core::Sample sample = fromHelper ? std::move(*fromHelper) : m_sampler.sample(now, options);
         bench::value("sample-us", timer.nsecsElapsed() / 1000);
-        const core::Windows windows = core::queryWindows(m_hyprland);
-        *snapshot = core::buildSnapshot(std::move(sample), windows, m_user, m_desktop ? &*m_desktop : nullptr);
-        bench::value("processes", (long long)snapshot->rows.size());
+        core::attachDrm(performance.gpus, performance.npus, sample.drm);
+        if (request.processes) {
+            const core::Windows windows = core::queryWindows(m_hyprland);
+            *snapshot = core::buildSnapshot(std::move(sample), windows, m_user, m_desktop ? &*m_desktop : nullptr);
+            bench::value("processes", (long long)snapshot->rows.size());
+        }
     }
     snapshot->hasProcesses = request.processes;
-    snapshot->performance = m_system.sample(now, request.detail);
+    snapshot->performance = std::move(performance);
     if (request.services) {
         snapshot->services = m_services.list();
         snapshot->hasServices = true;

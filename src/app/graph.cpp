@@ -30,6 +30,12 @@ void Graph::setCompact(bool compact)
     m_compact = compact;
 }
 
+void Graph::setCaption(const QString& caption)
+{
+    m_caption = caption;
+    update();
+}
+
 // 1, 2 or 5 times a power of ten: a top the eye can read the scale from.
 double Graph::top() const
 {
@@ -96,6 +102,10 @@ void Graph::paintEvent(QPaintEvent*)
         painter.drawPath(path(*m_dashed));
     }
     painter.setRenderHint(QPainter::Antialiasing, false);
+    if (!m_caption.isEmpty()) {
+        painter.setPen(theme::color(theme::Dim));
+        painter.drawText(area.adjusted(6, 3, -6, -3), Qt::AlignLeft | Qt::AlignTop, m_caption);
+    }
     painter.setPen(line);
     painter.drawRect(area);
 }

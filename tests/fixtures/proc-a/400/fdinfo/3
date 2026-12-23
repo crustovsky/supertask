@@ -1,0 +1,8 @@
+pos:	0
+flags:	02100002
+drm-driver:	made-up
+drm-client-id:	7
+drm-pdev:	0000:63:00.1
+made-up-heap-alloc:	848 KiB
+drm-total-memory:	64 MiB
+drm-shared-memory:	0

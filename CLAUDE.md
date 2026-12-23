@@ -150,9 +150,16 @@ Temperatures come from hwmon (NVML for Nvidia).
 - AMD and Intel: per-engine time from `drm-*` keys in `/proc/<pid>/fdinfo`,
   counted once per `drm-client-id`. Without admin mode only the user's own
   processes are readable
+- A process's GPU figure is its busiest engine. The device's is its busiest
+  engine too, or the driver's own figure when that is higher: amdgpu's
+  `gpu_busy_percent` is the 3D engine alone and misses video work
 - Nvidia: NVML gives overall, encode and decode, not 3D apart from compute
-- **Never wake a sleeping GPU.** Check `power/runtime_status` before NVML or
-  hwmon. If suspended, show "Sleeping" and read nothing else
+- **Never wake a sleeping GPU.** Check `power/runtime_status` before NVML,
+  hwmon or the fdinfo of its clients. If suspended, show "Sleeping" and read
+  nothing else
+- NPU: amdxdna reports memory per client and no working time, so the NPU
+  column and graph show memory. Its fdinfo is read while it sleeps: measured,
+  that does not wake it
 
 ## Services tab
 

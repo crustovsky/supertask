@@ -5,6 +5,8 @@ qt_add_library(supertask_core STATIC
   sampler.cpp
   system.cpp
   netdiag.cpp
+  drm.cpp
+  gpu.cpp
   unixsocket.cpp
   hyprland.cpp
   systemdunit.cpp

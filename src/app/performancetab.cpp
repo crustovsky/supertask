@@ -52,6 +52,7 @@ PerformanceTab::PerformanceTab(const core::PerfHistory* history, int refreshMs, 
     : QWidget(parent)
     , m_history(history)
     , m_selected(state.value(QStringLiteral("performance/device"), QStringLiteral("cpu")).toString())
+    , m_shown(m_selected)
 {
     auto* listHost = new QWidget;
     m_list = new QVBoxLayout(listHost);
@@ -154,7 +155,28 @@ std::vector<PerformanceTab::Device> PerformanceTab::devices() const
         QString value;
         if (net.receive && net.send)
             value = QStringLiteral("↓ %1  ↑ %2").arg(format::bitRate(*net.receive), format::bitRate(*net.send));
-        list.push_back({QStringLiteral("net:") + net.name, net.name, theme::GraphNetwork, &it->second.receive, value});
+        // A network card fits its own traffic, never finer than 100 Kbps.
+        list.push_back({QStringLiteral("net:") + net.name, net.name, theme::GraphNetwork, &it->second.receive, value, 0, 12500});
+    }
+    for (size_t i = 0; i < now.gpus.size(); ++i) {
+        const core::GpuState& gpu = now.gpus[i];
+        const auto it = m_history->gpus.find(gpu.name);
+        if (it == m_history->gpus.end())
+            continue;
+        const QString title = now.gpus.size() > 1 ? QStringLiteral("GPU %1").arg(i) : QStringLiteral("GPU");
+        list.push_back({QStringLiteral("gpu:") + gpu.name, title, theme::GraphGpu, &it->second.busy,
+                        gpu.sleeping ? QStringLiteral("Sleeping") : orBlank(gpu.busy, format::percent)});
+    }
+    for (const core::NpuState& npu : now.npus) {
+        const auto it = m_history->npus.find(npu.name);
+        if (it == m_history->npus.end())
+            continue;
+        const bool usage = it->second.usage.size() > 0;
+        QString value = npu.usage ? format::percent(*npu.usage) : npu.memory ? format::bytes(*npu.memory) : QString();
+        if (npu.sleeping)
+            value = value.isEmpty() ? QStringLiteral("Sleeping") : QStringLiteral("Sleeping  ·  %1").arg(value);
+        list.push_back({QStringLiteral("npu:") + npu.name, QStringLiteral("NPU"), theme::GraphGpu,
+                        usage ? &it->second.usage : &it->second.memory, value, usage ? 100.0 : 0.0, 64.0 * 1024 * 1024});
     }
     return list;
 }
@@ -181,7 +203,7 @@ void PerformanceTab::rebuildCards(const std::vector<Device>& devices)
         row->addWidget(text, 1);
         m_list->insertWidget(m_list->count() - 1, button);
         connect(button, &QAbstractButton::clicked, this, [this, id = device.id] {
-            m_selected = id;
+            m_selected = m_shown = id;
             showDetail();
         });
         m_cards.push_back({device.id, button, graph, text});
@@ -200,8 +222,7 @@ void PerformanceTab::refresh()
     for (size_t i = 0; i < list.size(); ++i) {
         const Device& device = list[i];
         const Card& card = m_cards[i];
-        // A network card fits its own traffic; the others are percentages.
-        card.graph->setTop(device.color == theme::GraphNetwork ? 0 : 100, 12500);
+        card.graph->setTop(device.top, device.floor);
         card.graph->setSeries(device.history);
         card.text->setText(QStringLiteral("<b>%1</b><br><span style='color:%2'>%3</span>")
                                .arg(device.title.toHtmlEscaped(), theme::color(theme::Dim).name(),
@@ -209,8 +230,13 @@ void PerformanceTab::refresh()
         card.button->setChecked(device.id == m_selected);
         found |= device.id == m_selected;
     }
-    if (!found) { // the selected drive was unplugged
-        m_selected = QStringLiteral("cpu");
+    m_shown = m_selected;
+    if (!found) {
+        // The selected drive was unplugged. Or this is a sample from
+        // before the tab opened, which lists no GPU: then the choice stands.
+        m_shown = QStringLiteral("cpu");
+        if (m_history->latest.detail)
+            m_selected = m_shown;
         m_cards.front().button->setChecked(true);
     }
     showDetail();
@@ -235,43 +261,119 @@ QString PerformanceTab::stats(const QList<QPair<QString, QString>>& pairs)
     return html + QStringLiteral("</tr></table>");
 }
 
-void PerformanceTab::showCores(bool grid)
+void PerformanceTab::showGrid(const std::vector<std::pair<QString, const core::History*>>& graphs, bool captions)
 {
-    const std::vector<core::History>& cores = m_history->cores;
-    m_graph->setVisible(!grid);
-    m_coreBox->setVisible(grid);
-    if (!grid)
-        return;
-    if (m_coreGraphs.size() != cores.size()) {
+    m_coreBox->setVisible(!graphs.empty());
+    if (m_coreGraphs.size() != graphs.size() || m_gridCaptions != captions) {
         qDeleteAll(m_coreGraphs);
         m_coreGraphs.clear();
-        const int columns = std::max(1, int(std::ceil(std::sqrt(double(cores.size()) * 1.6))));
-        for (size_t i = 0; i < cores.size(); ++i) {
-            auto* graph = new Graph(theme::GraphCpu, m_coreBox);
+        m_gridCaptions = captions;
+        // Engines are few and stand side by side; cores fill a block.
+        const int columns = captions ? int(graphs.size())
+                                     : std::max(1, int(std::ceil(std::sqrt(double(graphs.size()) * 1.6))));
+        for (size_t i = 0; i < graphs.size(); ++i) {
+            auto* graph = new Graph(captions ? theme::GraphGpu : theme::GraphCpu, m_coreBox);
             graph->setCompact(true);
             graph->setTop(100);
-            graph->setToolTip(QStringLiteral("CPU %1").arg(i));
             m_coreGrid->addWidget(graph, int(i) / columns, int(i) % columns);
             m_coreGraphs.push_back(graph);
         }
     }
-    for (size_t i = 0; i < cores.size(); ++i)
-        m_coreGraphs[i]->setSeries(&cores[i]);
+    for (size_t i = 0; i < graphs.size(); ++i) {
+        m_coreGraphs[i]->setSeries(graphs[i].second);
+        m_coreGraphs[i]->setToolTip(graphs[i].first);
+        m_coreGraphs[i]->setCaption(captions ? graphs[i].first : QString());
+    }
+}
+
+void PerformanceTab::showGpu(const QString& name)
+{
+    const core::Performance& now = m_history->latest;
+    const auto history = m_history->gpus.find(name);
+    for (const core::GpuState& g : now.gpus) {
+        if (g.name != name)
+            continue;
+        const qsizetype index = &g - now.gpus.data();
+        m_title->setText(now.gpus.size() > 1 ? QStringLiteral("GPU %1").arg(index) : QStringLiteral("GPU"));
+        m_subtitle->setText(g.model.isEmpty() ? g.driver : g.model);
+        if (history != m_history->gpus.end()) {
+            m_graph->setSeries(&history->second.busy);
+            std::vector<std::pair<QString, const core::History*>> engines;
+            if (!g.sleeping)
+                for (const auto& [engine, past] : history->second.engines)
+                    engines.emplace_back(engine, &past);
+            showGrid(engines, true);
+        }
+        if (g.sleeping) {
+            // Asking a sleeping GPU anything wakes it, so nothing is asked.
+            m_scale->setText(QStringLiteral("Sleeping"));
+            m_stats->setText(stats({{QStringLiteral("State"), QStringLiteral("Sleeping")}, {QStringLiteral("Driver"), g.driver}}));
+            return;
+        }
+        auto of = [](const std::optional<quint64>& used, const std::optional<quint64>& total) {
+            return used && total ? QStringLiteral("%1 of %2").arg(format::bytes(*used), format::bytes(*total)) : QString();
+        };
+        m_scale->setText(QStringLiteral("% utilisation, and below it each engine  100%"));
+        m_stats->setText(stats({{QStringLiteral("Utilisation"), orBlank(g.busy, format::percent)},
+                                {QStringLiteral("Dedicated memory"), of(g.vramUsed, g.vramTotal)},
+                                {QStringLiteral("Shared memory"), of(g.sharedUsed, g.sharedTotal)},
+                                {QStringLiteral("Temperature"), degrees(g.temperature)},
+                                {QStringLiteral("Power"), g.watts ? QStringLiteral("%1 W").arg(*g.watts, 0, 'f', 1) : QString()},
+                                {QStringLiteral("Clock"), g.mhz ? QStringLiteral("%1 MHz").arg(std::lround(*g.mhz)) : QString()},
+                                {QStringLiteral("Driver"), g.driver}}));
+    }
+}
+
+void PerformanceTab::showNpu(const QString& name)
+{
+    const core::Performance& now = m_history->latest;
+    const auto history = m_history->npus.find(name);
+    for (const core::NpuState& n : now.npus) {
+        if (n.name != name)
+            continue;
+        m_title->setText(QStringLiteral("NPU"));
+        m_subtitle->setText(n.model);
+        // amdxdna counts no working time, only memory; a driver that does
+        // count it gets the percentage graph.
+        const bool usage = history != m_history->npus.end() && history->second.usage.size() > 0;
+        if (history != m_history->npus.end()) {
+            // Memory comes in powers of two; so does the top of its graph.
+            double top = 64.0 * 1024 * 1024;
+            while (top < history->second.memory.max())
+                top *= 2;
+            m_graph->setTop(usage ? 100 : top);
+            m_graph->setSeries(usage ? &history->second.usage : &history->second.memory);
+        }
+        m_scale->setText(usage ? QStringLiteral("% utilisation  100%")
+                               : QStringLiteral("Memory held by its clients  %1").arg(format::bytes(quint64(m_graph->top()))));
+        m_stats->setText(stats({{QStringLiteral("State"), n.sleeping ? QStringLiteral("Sleeping") : QStringLiteral("Active")},
+                                {QStringLiteral("Utilisation"), orBlank(n.usage, format::percent)},
+                                {QStringLiteral("Memory in use"), n.memory ? format::bytes(*n.memory) : QString()}}));
+    }
 }
 
 void PerformanceTab::showDetail()
 {
     const core::Performance& now = m_history->latest;
-    const bool cpu = m_selected == QLatin1String("cpu");
-    const bool disk = m_selected.startsWith(QLatin1String("disk:"));
-    const bool net = m_selected.startsWith(QLatin1String("net:"));
-    const QString name = m_selected.section(QLatin1Char(':'), 1);
+    const bool cpu = m_shown == QLatin1String("cpu");
+    const bool disk = m_shown.startsWith(QLatin1String("disk:"));
+    const bool net = m_shown.startsWith(QLatin1String("net:"));
+    const bool gpu = m_shown.startsWith(QLatin1String("gpu:"));
+    const bool npu = m_shown.startsWith(QLatin1String("npu:"));
+    const QString name = m_shown.section(QLatin1Char(':'), 1, -1); // a PCI address has colons of its own
     m_coreToggle->setVisible(cpu);
-    showCores(cpu && m_coreToggle->isChecked() && !m_history->cores.empty());
+    std::vector<std::pair<QString, const core::History*>> cores;
+    if (cpu && m_coreToggle->isChecked())
+        for (size_t i = 0; i < m_history->cores.size(); ++i)
+            cores.emplace_back(QStringLiteral("CPU %1").arg(i), &m_history->cores[i]);
+    m_graph->setVisible(cores.empty());
+    if (!gpu)
+        showGrid(cores, false);
     for (QWidget* widget : std::initializer_list<QWidget*>{m_secondCaption, m_secondScale, m_second})
         widget->setVisible(disk);
     m_graph->setTop(100);
-    m_graph->setColor(cpu ? theme::GraphCpu : disk ? theme::GraphDisk : net ? theme::GraphNetwork : theme::GraphMemory);
+    m_graph->setColor(cpu ? theme::GraphCpu : disk ? theme::GraphDisk : net ? theme::GraphNetwork
+                          : gpu || npu ? theme::GraphGpu : theme::GraphMemory);
 
     if (cpu) {
         const core::CpuState& c = now.cpu;
@@ -290,7 +392,7 @@ void PerformanceTab::showDetail()
                     : QString()},
             {QStringLiteral("Up time"), c.uptime ? format::duration(*c.uptime) : QString()},
         }));
-    } else if (m_selected == QLatin1String("memory")) {
+    } else if (m_shown == QLatin1String("memory")) {
         m_title->setText(QStringLiteral("Memory"));
         m_graph->setSeries(&m_history->memory);
         m_scale->setText(QStringLiteral("In use  100%"));
@@ -309,6 +411,8 @@ void PerformanceTab::showDetail()
         m_stats->setText(stats(pairs));
     } else if (disk || net) {
         m_title->setText(disk ? QStringLiteral("Disk (%1)").arg(name) : name);
+    } else if (gpu || npu) {
+        gpu ? showGpu(name) : showNpu(name);
     }
     m_graph->update();
 

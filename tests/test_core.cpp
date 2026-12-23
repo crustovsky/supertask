@@ -1,5 +1,7 @@
 #include "core/desktop.h"
 #include "core/grouping.h"
+#include "core/drm.h"
+#include "core/gpu.h"
 #include "core/hyprland.h"
 #include "core/netdiag.h"
 #include "core/procfs.h"
@@ -557,6 +559,176 @@ private slots:
         QVERIFY(!asked);
     }
 
+    void drmFdinfo()
+    {
+        const QByteArray amd = "pos:\t0\nflags:\t02100002\ndrm-driver:\tamdgpu\ndrm-client-id:\t10\n"
+                               "drm-pdev:\t0000:62:00.0\ndrm-total-gtt:\t2 MiB\ndrm-total-vram:\t12 KiB\n"
+                               "drm-shared-vram:\t5 MiB\ndrm-memory-vram:\t99 KiB\ndrm-memory-gtt: \t99 KiB\n"
+                               "drm-engine-gfx:\t1917144755567 ns\ndrm-engine-capacity-gfx:\t4\n"
+                               "drm-engine-compute:\t1093580070 ns\n";
+        const auto client = parseDrmFdinfo(amd);
+        QVERIFY(client.has_value());
+        QCOMPARE(client->id, 10u);
+        QCOMPARE(client->pdev, QByteArray("0000:62:00.0"));
+        QCOMPARE(client->memory, quint64(2 * 1024 * 1024 + 12 * 1024)); // drm-total-* wins, shared is not added
+        QCOMPARE(client->engines.size(), size_t(2));
+        QCOMPARE(client->engines[0].first, QByteArray("gfx"));
+        QCOMPARE(client->engines[0].second, 1917144755567u);
+        QCOMPARE(client->engines[1].first, QByteArray("compute"));
+
+        // Only the older keys: they are what there is.
+        QCOMPARE(parseDrmFdinfo("drm-client-id:\t1\ndrm-memory-vram:\t3 KiB\ndrm-memory-gtt: \t1 KiB\n")->memory, 4096u);
+        // The read ended inside the last engine line: that engine is not
+        // there, and no half number is taken for a whole one.
+        const auto cut = parseDrmFdinfo(QByteArrayView(amd).chopped(8));
+        QVERIFY(cut.has_value());
+        QCOMPARE(cut->engines.size(), size_t(1));
+        for (qsizetype length = 0; length < amd.size(); ++length)
+            if (const auto part = parseDrmFdinfo(QByteArrayView(amd).first(length)))
+                for (const auto& engine : part->engines)
+                    QVERIFY(engine.second == 1917144755567u || engine.second == 1093580070u);
+        // Not a DRM client's file, and nonsense.
+        QVERIFY(!parseDrmFdinfo("pos:\t0\nflags:\t02\nmnt_id:\t41\n"));
+        QVERIFY(!parseDrmFdinfo("drm-driver:\tamdgpu\ndrm-engine-gfx:\t5 ns\n")); // no client id
+        QVERIFY(!parseDrmFdinfo("drm-client-id:\tten\n"));
+        QVERIFY(!parseDrmFdinfo("drm-client-id:\t10")); // cut before the newline
+        QVERIFY(!parseDrmFdinfo(""));
+        const auto odd = parseDrmFdinfo("drm-client-id:\t3\ndrm-engine-gfx:\t5 ms\ndrm-engine-x:\t-4 ns\ndrm-engine-:\t\n"
+                                        "drm-total-vram:\t7 parsecs\ndrm-total-gtt:\t99999999999999999999 KiB\n"
+                                        "drm-total-cpu:\t18014398509481984 GiB\ndrm-total\n:\n");
+        QVERIFY(odd.has_value());
+        QVERIFY(odd->engines.empty());
+        QCOMPARE(odd->memory, 0u);
+    }
+
+    void samplerCountsDrmClientsOnce()
+    {
+        Sampler sampler(FIXTURES "/proc-a", FIXTURES "/sys");
+        SampleOptions options;
+        options.gpu = true;
+        const Sample first = sampler.sample(1'000'000'000, options);
+        QVERIFY(!find(first, 200)->gpu); // one look at the engines is not a rate
+        QCOMPARE(*find(first, 400)->npu, quint64(64) << 20); // memory needs no second look
+        QCOMPARE(first.drm.size(), size_t(2));
+        for (const DrmDevice& device : first.drm)
+            QVERIFY(!device.rates && device.engines.empty());
+
+        sampler.setRoot(FIXTURES "/proc-b");
+        const Sample second = sampler.sample(3'000'000'000, options);
+        // Client 10 worked 0.5 s on gfx and 0.2 s on compute in 2 s; client
+        // 11 worked 0.1 s on gfx. Kitty has client 10 on two fds and
+        // shares it with 300: it counts once, for whichever is read first.
+        const double kitty = *find(second, 200)->gpu, child = *find(second, 300)->gpu;
+        QCOMPARE(kitty + child, 30.0);
+        QVERIFY((kitty == 25.0 && child == 5.0) || (kitty == 0.0 && child == 30.0));
+        // An NPU client is not GPU work. Nor is the client on the GPU that
+        // sleeps, whose file claims a full second: it was not opened.
+        QCOMPARE(*find(second, 400)->gpu, 0.0);
+        QCOMPARE(*find(second, 200)->npu, 0u);
+        QVERIFY(!find(second, 1)->gpu); // its fds cannot be listed: blank
+        QVERIFY(!find(second, 1)->npu);
+
+        QCOMPARE(second.drm.size(), size_t(2));
+        for (const DrmDevice& device : second.drm) {
+            QVERIFY(device.rates);
+            if (device.accel) {
+                QCOMPARE(device.pdev, QByteArray("0000:63:00.1"));
+                QCOMPARE(device.memory, quint64(64) << 20);
+                QVERIFY(device.engines.empty());
+                continue;
+            }
+            QCOMPARE(device.pdev, QByteArray("0000:62:00.0"));
+            QCOMPARE(device.memory, quint64(3072) << 10); // client 10 once; 11 holds nothing
+            QCOMPARE(device.engines.size(), size_t(2));
+            for (const auto& [name, percent] : device.engines)
+                QCOMPARE(percent, name == "gfx" ? 30.0 : 10.0);
+        }
+
+        // The same counters again: nothing worked.
+        const Sample third = sampler.sample(4'000'000'000, options);
+        QCOMPARE(*find(third, 200)->gpu + *find(third, 300)->gpu, 0.0);
+        // The column is hidden: no fd is looked at, and the next look is a first one.
+        options.gpu = false;
+        const Sample off = sampler.sample(5'000'000'000, options);
+        QVERIFY(!find(off, 200)->gpu && !find(off, 400)->npu && off.drm.empty());
+        options.gpu = true;
+        QVERIFY(!find(sampler.sample(6'000'000'000, options), 200)->gpu);
+    }
+
+    void gpusAndNpus()
+    {
+        QFile ids(FIXTURES "/pci.ids");
+        QVERIFY(ids.open(QIODevice::ReadOnly));
+        const QByteArray text = ids.readAll();
+        QCOMPARE(parsePciName(text, 0x1002, 0x150e), QStringLiteral("Radeon Made Up 880M"));
+        QCOMPARE(parsePciName(text, 0x1002, 0x150d), QStringLiteral("Something Else"));
+        QCOMPARE(parsePciName(text, 0x1002, 0x0001), QString()); // a subsystem line is not a device
+        QCOMPARE(parsePciName(text, 0x1002, 0xffff), QString());
+        QCOMPARE(parsePciName(text, 0x1004, 0x150e), QString());
+        QCOMPARE(parsePciName(text.first(text.indexOf("150e  Strix") + 14), 0x1002, 0x150e), QString()); // cut mid-line
+        QCOMPARE(parsePciName("", 1, 1), QString());
+
+        SystemSampler sampler(FIXTURES "/proc-a", FIXTURES "/sys", FIXTURES "/pci.ids");
+        QVERIFY(sampler.sample(1'000'000'000, false).gpus.empty()); // /sys is for the Performance tab
+        Performance now = sampler.sample(2'000'000'000, true);
+        QCOMPARE(now.gpus.size(), size_t(2)); // card0 and card1; card1-DP-1 is a connector
+        const GpuState& asleep = now.gpus[0];
+        QCOMPARE(asleep.name, QStringLiteral("0000:01:00.0"));
+        QVERIFY(asleep.sleeping);
+        // The files are there and say 99. They were not read.
+        QVERIFY(!asleep.busy && !asleep.temperature && !asleep.vramUsed && !asleep.watts);
+        const GpuState& gpu = now.gpus[1];
+        QCOMPARE(gpu.name, QStringLiteral("0000:62:00.0"));
+        QCOMPARE(gpu.model, QStringLiteral("Radeon Made Up 880M"));
+        QCOMPARE(gpu.driver, QStringLiteral("amdgpu"));
+        QVERIFY(!gpu.sleeping);
+        QCOMPARE(*gpu.busy, 14.0);
+        QCOMPARE(*gpu.vramUsed, quint64(1) << 30);
+        QCOMPARE(*gpu.vramTotal, quint64(4) << 30);
+        QCOMPARE(*gpu.sharedUsed, quint64(256) << 20);
+        QCOMPARE(*gpu.temperature, 43.0);
+        QCOMPARE(*gpu.watts, 7.5);
+        QCOMPARE(*gpu.mhz, 1240.0);
+        QCOMPARE(now.npus.size(), size_t(1));
+        QCOMPARE(now.npus[0].model, QStringLiteral("NPU Made Up"));
+        QVERIFY(now.npus[0].sleeping);
+        QVERIFY(!now.npus[0].memory);
+
+        // What the clients did, joined on by address.
+        DrmDevice onGpu{"0000:62:00.0", false, true, {{"gfx", 30.0}, {"compute", 250.0}}, 0};
+        DrmDevice onNpu{"0000:63:00.1", true, true, {}, quint64(64) << 20};
+        DrmDevice onSleeper{"0000:01:00.0", false, true, {{"gfx", 0.0}}, 0};
+        DrmDevice elsewhere{"0000:99:00.0", false, true, {{"gfx", 50.0}}, 0};
+        attachDrm(now.gpus, now.npus, {onGpu, onNpu, onSleeper, elsewhere});
+        QCOMPARE(now.gpus[1].engines.size(), size_t(2));
+        QCOMPARE(now.gpus[1].engines[1].second, 100.0); // never above 100
+        QCOMPARE(*now.gpus[1].busy, 100.0); // the busiest engine, not the driver's 14
+        QVERIFY(!now.gpus[0].busy); // asleep is not 0% busy
+        QCOMPARE(*now.npus[0].memory, quint64(64) << 20);
+        QVERIFY(!now.npus[0].usage); // this driver counts no engine time
+        // The driver's figure stands when it is the higher one.
+        std::vector<GpuState> busy(1);
+        busy[0].name = QStringLiteral("0000:62:00.0");
+        busy[0].busy = 60.0;
+        std::vector<NpuState> unused;
+        attachDrm(busy, unused, {DrmDevice{"0000:62:00.0", false, true, {{"gfx", 30.0}}, 0}});
+        QCOMPARE(*busy[0].busy, 60.0);
+        // A driver with no busy file: the busiest engine stands in. On the
+        // first look there are no rates, and so nothing.
+        std::vector<GpuState> plain(1);
+        plain[0].name = QStringLiteral("0000:62:00.0");
+        std::vector<NpuState> none;
+        onGpu.rates = false;
+        attachDrm(plain, none, {onGpu});
+        QVERIFY(!plain[0].busy && plain[0].engines.empty());
+        onGpu.rates = true;
+        attachDrm(plain, none, {onGpu});
+        QCOMPARE(*plain[0].busy, 100.0);
+
+        SystemSampler nothing("/nonexistent", "/nonexistent", "/nonexistent");
+        QVERIFY(nothing.sample(1, true).gpus.empty() && nothing.sample(2, true).npus.empty());
+    }
+
     void placing()
     {
         const QByteArray kittyScope = user + "/app.slice/app-graphical.slice/app-Hyprland-kitty-1.scope";
@@ -702,10 +874,12 @@ private slots:
         for (int byte = 0; byte < 256; ++byte)    // no single byte is a request
             QVERIFY(!decodeRequest(QByteArray(1, char(byte))));
 
-        Sampler sampler(FIXTURES "/proc-a");
-        sampler.sample(1'000'000'000, {});
+        Sampler sampler(FIXTURES "/proc-a", FIXTURES "/sys");
+        SampleOptions everything;
+        everything.gpu = true;
+        sampler.sample(1'000'000'000, everything);
         sampler.setRoot(FIXTURES "/proc-b");
-        const Sample original = sampler.sample(3'000'000'000, {});
+        const Sample original = sampler.sample(3'000'000'000, everything);
         const QByteArray wire = encode(original);
         const auto back = decodeSample(wire);
         QVERIFY(back);
@@ -719,6 +893,17 @@ private slots:
         QCOMPARE(kitty->cgroup, find(original, 200)->cgroup);
         QVERIFY(!find(*back, 1)->disk); // a blank crosses the wire as a blank
         QVERIFY(!kitty->network);
+        QCOMPARE(*kitty->gpu, *find(original, 200)->gpu);
+        QCOMPARE(*find(*back, 400)->npu, quint64(64) << 20);
+        QVERIFY(!find(*back, 1)->gpu);
+        QCOMPARE(back->drm.size(), size_t(2));
+        for (size_t i = 0; i < 2; ++i) {
+            QCOMPARE(back->drm[i].pdev, original.drm[i].pdev);
+            QCOMPARE(back->drm[i].accel, original.drm[i].accel);
+            QCOMPARE(back->drm[i].rates, true);
+            QCOMPARE(back->drm[i].memory, original.drm[i].memory);
+            QVERIFY(back->drm[i].engines == original.drm[i].engines);
+        }
         // Cut anywhere, it is not a sample; nor is a count nothing backs.
         for (qsizetype length = 0; length < wire.size(); length += 7)
             QVERIFY(!decodeSample(wire.first(length)));

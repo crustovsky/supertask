@@ -47,7 +47,7 @@ private slots:
         QTemporaryDir dir;
         QSettings state(dir.filePath("state.ini"), QSettings::IniFormat);
         state.setValue("performance/device", "disk:nvme0n1");
-        core::SystemSampler sampler(FIXTURES "/proc-a", FIXTURES "/sys");
+        core::SystemSampler sampler(FIXTURES "/proc-a", FIXTURES "/sys", FIXTURES "/pci.ids");
         core::PerfHistory history;
         history.push(sampler.sample(1'000'000'000, true));
 
@@ -56,7 +56,8 @@ private slots:
         tab.show();
         QVERIFY(QTest::qWaitForWindowExposed(&tab));
         const auto cards = [&] { return tab.findChildren<QAbstractButton*>(Qt::FindChildrenRecursively).size(); };
-        QCOMPARE(cards(), 6); // CPU, memory, one drive, two interfaces, and the Cores toggle
+        // CPU, memory, one drive, two interfaces, two GPUs, an NPU, and the Cores toggle
+        QCOMPARE(cards(), 9);
         QCOMPARE(tab.findChild<QLabel*>(QStringLiteral("title"))->text(), QStringLiteral("Disk (nvme0n1)"));
 
         sampler.setRoots(FIXTURES "/proc-b", FIXTURES "/sys");
@@ -76,12 +77,80 @@ private slots:
         history.push(without);
         tab.refresh();
         tab.grab();
-        QCOMPARE(cards(), 5);
+        QCOMPARE(cards(), 8);
         QCOMPARE(tab.findChild<QLabel*>(QStringLiteral("title"))->text(), QStringLiteral("CPU"));
 
         QSettings saved(dir.filePath("saved.ini"), QSettings::IniFormat);
         tab.saveState(saved);
         QCOMPARE(saved.value("performance/device").toString(), QStringLiteral("cpu"));
+    }
+
+    void performanceTabShowsGpusAndTheNpu()
+    {
+        QTemporaryDir dir;
+        core::SystemSampler sampler(FIXTURES "/proc-a", FIXTURES "/sys", FIXTURES "/pci.ids");
+        core::PerfHistory history;
+        auto labels = [](const PerformanceTab& tab) {
+            QString all;
+            for (const QLabel* label : tab.findChildren<QLabel*>())
+                all += label->text() + QLatin1Char('\n');
+            return all;
+        };
+        auto open = [&](const char* device) {
+            QSettings state(dir.filePath("state.ini"), QSettings::IniFormat);
+            state.setValue("performance/device", QLatin1String(device));
+            auto tab = std::make_unique<PerformanceTab>(&history, 1000, state);
+            tab->resize(900, 600);
+            tab->grab();
+            return tab;
+        };
+
+        // The tab opens on a sample taken for the Processes tab, which has
+        // no GPU in it. The CPU shows, and the choice is kept.
+        history.push(sampler.sample(1'000'000'000, false));
+        auto early = open("gpu:0000:62:00.0");
+        QCOMPARE(early->findChild<QLabel*>(QStringLiteral("title"))->text(), QStringLiteral("CPU"));
+        QSettings kept(dir.filePath("kept.ini"), QSettings::IniFormat);
+        early->saveState(kept);
+        QCOMPARE(kept.value("performance/device").toString(), QStringLiteral("gpu:0000:62:00.0"));
+
+        for (qint64 second = 2; second <= 4; ++second) {
+            core::Performance now = sampler.sample(second * 1'000'000'000, true);
+            core::attachDrm(now.gpus, now.npus,
+                            {core::DrmDevice{"0000:62:00.0", false, true, {{"gfx", 30.0}, {"enc", 57.0}}, 0},
+                             core::DrmDevice{"0000:63:00.1", true, true, {}, quint64(64) << 20}});
+            history.push(now);
+        }
+        early->refresh();
+        early->grab();
+        QCOMPARE(early->findChild<QLabel*>(QStringLiteral("title"))->text(), QStringLiteral("GPU 1"));
+        QString all = labels(*early);
+        QVERIFY2(all.contains(QStringLiteral("Radeon Made Up 880M")), qPrintable(all));
+        QVERIFY2(all.contains(QStringLiteral("57.0%")), qPrintable(all)); // the encoder, not the driver's 14
+        QVERIFY2(all.contains(QStringLiteral("43 °C")), qPrintable(all));
+        QVERIFY2(all.contains(QStringLiteral("7.5 W")), qPrintable(all));
+        QVERIFY2(all.contains(QStringLiteral("1240 MHz")), qPrintable(all));
+        QCOMPARE(history.gpus.at(QStringLiteral("0000:62:00.0")).engines.size(), size_t(2));
+        QCOMPARE(history.gpus.at(QStringLiteral("0000:62:00.0")).engines.at(QStringLiteral("enc")).size(), 3);
+
+        const auto asleep = open("gpu:0000:01:00.0");
+        QCOMPARE(asleep->findChild<QLabel*>(QStringLiteral("title"))->text(), QStringLiteral("GPU 0"));
+        all = labels(*asleep);
+        QVERIFY2(all.contains(QStringLiteral("Sleeping")), qPrintable(all));
+        QVERIFY2(!all.contains(QStringLiteral("99")), qPrintable(all)); // what its files would have said
+        QCOMPARE(history.gpus.at(QStringLiteral("0000:01:00.0")).busy.size(), 0); // asleep is not a 0% point
+
+        const auto npu = open("npu:0000:63:00.1");
+        QCOMPARE(npu->findChild<QLabel*>(QStringLiteral("title"))->text(), QStringLiteral("NPU"));
+        all = labels(*npu);
+        QVERIFY2(all.contains(QStringLiteral("NPU Made Up")), qPrintable(all));
+        QVERIFY2(all.contains(QStringLiteral("Sleeping")), qPrintable(all));
+        QVERIFY2(all.contains(QStringLiteral("Memory held by its clients")), qPrintable(all));
+
+        // A sample for another tab says nothing about the GPUs: their past stays.
+        history.push(sampler.sample(5'000'000'000, false));
+        QCOMPARE(history.gpus.size(), size_t(2));
+        QCOMPARE(history.npus.at(QStringLiteral("0000:63:00.1")).memory.size(), 3);
     }
 
     void graphScalesToWhatItShows()

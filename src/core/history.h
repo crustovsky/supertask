@@ -45,12 +45,22 @@ struct NetHistory {
     History receive, send;
 };
 
+struct GpuHistory {
+    History busy;
+    std::map<QString, History> engines;
+};
+struct NpuHistory {
+    History usage, memory;
+};
+
 struct PerfHistory {
     History cpu;
     std::vector<History> cores;
     History memory; // percent used
     std::map<QString, DiskHistory> disks;
     std::map<QString, NetHistory> nets;
+    std::map<QString, GpuHistory> gpus; // by PCI address
+    std::map<QString, NpuHistory> npus;
     Performance latest;
 
     // A value that could not be read leaves no point: the graph has a
@@ -82,6 +92,22 @@ struct PerfHistory {
                 h.read.push(*disk.read);
             if (disk.write)
                 h.write.push(*disk.write);
+        }
+        // GPUs are read only while the Performance tab shows. A sample
+        // without them says nothing about them, least of all that they left.
+        for (const GpuState& gpu : now.gpus) {
+            GpuHistory& h = gpus[gpu.name];
+            if (gpu.busy)
+                h.busy.push(*gpu.busy);
+            for (const auto& [engine, percent] : gpu.engines)
+                h.engines[engine].push(percent);
+        }
+        for (const NpuState& npu : now.npus) {
+            NpuHistory& h = npus[npu.name];
+            if (npu.usage)
+                h.usage.push(*npu.usage);
+            if (npu.memory)
+                h.memory.push(double(*npu.memory));
         }
         for (const NetState& net : now.nets) {
             NetHistory& h = nets[net.name];

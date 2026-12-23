@@ -65,6 +65,35 @@ for t in proc-a proc-b; do
     mkdir -p $t/400/fd   # readable, and no socket in it
     ln -s /dev/null $t/400/fd/0
 done
+# DRM clients. kitty holds GPU client 10 on two fds and shares it with its
+# child 300, which also has client 11 of its own. 400 holds the NPU.
+# drm <tree> <pid> <fd> <node> <client> <pdev> <lines...>
+drm() {
+    local t=$1 pid=$2 fd=$3 node=$4 client=$5 pdev=$6; shift 6
+    mkdir -p $t/$pid/fd $t/$pid/fdinfo
+    ln -s /dev/$node $t/$pid/fd/$fd
+    { printf 'pos:\t0\nflags:\t02100002\ndrm-driver:\tmade-up\ndrm-client-id:\t%s\ndrm-pdev:\t%s\n' $client $pdev
+      printf '%b\n' "$@"; } > $t/$pid/fdinfo/$fd
+}
+GPU=0000:62:00.0
+NPU=0000:63:00.1
+MEM='drm-memory-vram:\t1024 KiB\ndrm-memory-gtt: \t2048 KiB'
+for fd in 8 9; do
+    drm proc-a 200 $fd dri/renderD128 10 $GPU "$MEM" 'drm-engine-gfx:\t1000000000 ns' 'drm-engine-compute:\t0 ns'
+    drm proc-b 200 $fd dri/renderD128 10 $GPU "$MEM" 'drm-engine-gfx:\t1500000000 ns' 'drm-engine-compute:\t200000000 ns'
+done
+drm proc-a 300 5 dri/renderD128 10 $GPU "$MEM" 'drm-engine-gfx:\t1000000000 ns' 'drm-engine-compute:\t0 ns'
+drm proc-b 300 5 dri/renderD128 10 $GPU "$MEM" 'drm-engine-gfx:\t1500000000 ns' 'drm-engine-compute:\t200000000 ns'
+drm proc-a 300 6 dri/card1 11 $GPU 'drm-engine-gfx:\t0 ns'
+drm proc-b 300 6 dri/card1 11 $GPU 'drm-engine-gfx:\t100000000 ns'
+# 400 also holds a client on the GPU that sleeps. Its file says the engine
+# worked; it must not be read.
+drm proc-a 400 4 dri/renderD129 20 0000:01:00.0 'drm-engine-gfx:\t0 ns'
+drm proc-b 400 4 dri/renderD129 20 0000:01:00.0 'drm-engine-gfx:\t2000000000 ns'
+for t in proc-a proc-b; do
+    drm $t 400 3 accel/accel0 7 $NPU 'made-up-heap-alloc:\t848 KiB' 'drm-total-memory:\t64 MiB' 'drm-shared-memory:\t0'
+done
+
 # PID 201 exits and the PID is taken by a new process; 500 is new.
 proc proc-a 201 bash 200 $PLAIN 40 0 2050 1000 500 $USERSLICE/app.slice/app-graphical.slice/app-Hyprland-kitty-abc123.scope 'bash\0'
 proc proc-b 201 sleep 200 $PLAIN 90 0 7000 300 200 $USERSLICE/app.slice/app-graphical.slice/app-Hyprland-kitty-abc123.scope 'sleep\0100\0'
@@ -116,3 +145,52 @@ put class/net/veth1/operstate up
 put class/net/lo/type 772
 put devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2000000
 put devices/system/cpu/cpu1/cpufreq/scaling_cur_freq 3000000
+
+# Two GPUs and an NPU. The first GPU is awake, the second and the NPU
+# sleep: of those only power/runtime_status may be read.
+rm -rf sys/class/drm sys/class/accel sys/devices/pci0000:00
+device() { # <class entry> <pci address> <driver>
+    mkdir -p "sys/class/$1"
+    ln -s "../../../devices/pci0000:00/$2" "sys/class/$1/device"
+    mkdir -p "sys/devices/pci0000:00/$2"
+    ln -sfn "../../../bus/pci/drivers/$3" "sys/devices/pci0000:00/$2/driver"
+}
+device drm/card1 0000:62:00.0 amdgpu
+device drm/renderD128 0000:62:00.0 amdgpu
+device drm/card0 0000:01:00.0 amdgpu
+device drm/renderD129 0000:01:00.0 amdgpu
+device accel/accel0 0000:63:00.1 amdxdna
+put class/drm/card1-DP-1/status connected
+put class/drm/version "drm 1.1.0 20060810"
+G=devices/pci0000:00/0000:62:00.0
+put $G/vendor 0x1002
+put $G/device 0x150e
+put $G/power/runtime_status active
+put $G/gpu_busy_percent 14
+put $G/mem_info_vram_used 1073741824
+put $G/mem_info_vram_total 4294967296
+put $G/mem_info_gtt_used 268435456
+put $G/mem_info_gtt_total 8589934592
+put $G/hwmon/hwmon4/name amdgpu
+put $G/hwmon/hwmon4/temp1_input 43000
+put $G/hwmon/hwmon4/power1_input 7500000
+put $G/hwmon/hwmon4/freq1_input 1240000000
+G=devices/pci0000:00/0000:01:00.0
+put $G/vendor 0x1002
+put $G/device 0xffff
+put $G/power/runtime_status suspended
+put $G/gpu_busy_percent 99
+put $G/hwmon/hwmon7/temp1_input 99000
+N=devices/pci0000:00/0000:63:00.1
+put $N/power/runtime_status suspended
+put $N/vbnv "NPU Made Up"
+
+cat > pci.ids <<'IDS'
+# A made-up extract in the format of hwdata's pci.ids.
+1002  Made Up Devices, Inc. [MUD]
+	150d  Something Else
+	150e  Strix [Radeon Made Up 880M]
+		1002 0001  A subsystem line
+1003  Next Vendor
+	150e  Wrong Vendor's Device
+IDS

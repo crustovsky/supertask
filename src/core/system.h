@@ -5,6 +5,7 @@
 // the tab shows.
 #pragma once
 
+#include "gpu.h"
 #include "procfs.h"
 
 #include <QHash>
@@ -99,11 +100,16 @@ struct Performance {
     MemoryState memory;
     std::vector<DiskState> disks;
     std::vector<NetState> nets;
+    // Only with detail, like every other read of /sys.
+    bool detail = false;
+    std::vector<GpuState> gpus;
+    std::vector<NpuState> npus;
 };
 
 class SystemSampler {
 public:
-    explicit SystemSampler(QByteArray proc = "/proc", QByteArray sys = "/sys");
+    explicit SystemSampler(QByteArray proc = "/proc", QByteArray sys = "/sys",
+                           QByteArray pciIds = "/usr/share/hwdata/pci.ids");
     void setRoots(const QByteArray& proc, const QByteArray& sys);
 
     Performance sample(qint64 now, bool detail);
@@ -137,6 +143,7 @@ private:
     QString m_model;
     QByteArray m_cpuTemperaturePath;
     bool m_hwmonScanned = false;
+    DrmProbe m_drm;
 };
 
 } // namespace core

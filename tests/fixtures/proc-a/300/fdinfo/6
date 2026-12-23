@@ -1,0 +1,6 @@
+pos:	0
+flags:	02100002
+drm-driver:	made-up
+drm-client-id:	11
+drm-pdev:	0000:62:00.0
+drm-engine-gfx:	0 ns

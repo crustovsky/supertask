@@ -11,6 +11,7 @@ namespace {
 const char* const groupNames[3] = {"Apps", "Background", "System"};
 
 ProcessModel::Column numeric[] = {ProcessModel::Pid, ProcessModel::Cpu, ProcessModel::Memory, ProcessModel::Disk, ProcessModel::Network,
+                                  ProcessModel::Gpu, ProcessModel::Npu,
                                   ProcessModel::Priority};
 
 bool isNumeric(int column)
@@ -27,6 +28,10 @@ void ProcessModel::Totals::add(const Totals& other)
     disk += other.disk;
     network += other.network;
     hasNetwork |= other.hasNetwork;
+    gpu += other.gpu;
+    npu += other.npu;
+    hasGpu |= other.hasGpu;
+    hasNpu |= other.hasNpu;
     hasCpu |= other.hasCpu;
     hasMemory |= other.hasMemory;
     hasDisk |= other.hasDisk;
@@ -43,6 +48,10 @@ ProcessModel::Totals ProcessModel::Totals::of(const core::Process& p)
     own.hasMemory = p.memory.has_value();
     own.hasDisk = p.disk.has_value();
     own.hasNetwork = p.network.has_value();
+    own.gpu = p.gpu.value_or(0);
+    own.npu = p.npu.value_or(0);
+    own.hasGpu = p.gpu.has_value();
+    own.hasNpu = p.npu.has_value();
     return own;
 }
 
@@ -202,6 +211,8 @@ bool ProcessModel::before(const Node* a, const Node* b) const
         case Disk: return order(number(a->total.hasDisk, a->total.disk), number(b->total.hasDisk, b->total.disk));
         case Network:
             return order(number(a->total.hasNetwork, a->total.network), number(b->total.hasNetwork, b->total.network));
+        case Gpu: return order(number(a->total.hasGpu, a->total.gpu), number(b->total.hasGpu, b->total.gpu));
+        case Npu: return order(number(a->total.hasNpu, double(a->total.npu)), number(b->total.hasNpu, double(b->total.npu)));
         case User: return QString::localeAwareCompare(pa.user, pb.user);
         case Status: return order(pa.state, pb.state);
         case Priority: return order(pa.nice, pb.nice);
@@ -311,6 +322,10 @@ QVariant ProcessModel::data(const QModelIndex& index, int role) const
     case Memory: return total.hasMemory ? QVariant(format::megabytes(total.memory)) : QVariant();
     case Disk: return total.hasDisk ? QVariant(format::megabytesPerSecond(total.disk)) : QVariant();
     case Network: return total.hasNetwork ? QVariant(format::megabits(total.network)) : QVariant();
+    // Processes of one app may keep different engines busy, so their sum
+    // can pass what any one engine can do.
+    case Gpu: return total.hasGpu ? QVariant(format::percent(std::min(100.0, total.gpu))) : QVariant();
+    case Npu: return total.hasNpu ? QVariant(format::megabytes(total.npu)) : QVariant();
     }
     if (node->group >= 0)
         return {};
@@ -343,6 +358,12 @@ QVariant ProcessModel::headerData(int section, Qt::Orientation orientation, int 
             return QStringLiteral("TCP traffic, sent plus received. UDP is not counted, so neither is QUIC or "
                                   "HTTP/3, and a very short connection can be missed. Blank for processes of "
                                   "other users.");
+        case Gpu:
+            return QStringLiteral("Time on the busiest GPU engine: 100% is that engine working without pause. "
+                                  "Blank for processes of other users.");
+        case Npu:
+            return QStringLiteral("Memory held on the NPU. The driver counts no working time per process, so "
+                                  "there is no percentage to show.");
         case Priority: return QStringLiteral("Nice value: -20 is the highest priority, 19 the lowest.");
         }
         return {};
@@ -356,6 +377,8 @@ QVariant ProcessModel::headerData(int section, Qt::Orientation orientation, int 
     case Memory: return QStringLiteral("Memory");
     case Disk: return QStringLiteral("Disk");
     case Network: return QStringLiteral("Network");
+    case Gpu: return QStringLiteral("GPU");
+    case Npu: return QStringLiteral("NPU");
     case User: return QStringLiteral("User");
     case Status: return QStringLiteral("Status");
     case Priority: return QStringLiteral("Priority");

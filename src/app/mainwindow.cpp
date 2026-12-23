@@ -153,7 +153,8 @@ void MainWindow::onSampled(const core::SnapshotPtr& snapshot)
                 m_services->say(QStringLiteral("%1 is not among the services.").arg(m_wantedService.first));
             m_wantedService.first.clear();
         }
-        if (m_performance && m_pages->currentWidget() == m_performance)
+        // A sample asked for before the tab opened has none of its detail.
+        if (m_performance && m_pages->currentWidget() == m_performance && snapshot->performance.detail)
             m_performance->refresh();
     }
     // The first sample has no rates. The second follows quickly so the

@@ -44,7 +44,7 @@ QByteArray encode(const HelperRequest& request)
     out.setVersion(Version);
     out << quint8(request.kind);
     if (request.kind == HelperRequest::Sample)
-        out << request.options.kernelThreads << request.options.disk << request.options.network;
+        out << request.options.kernelThreads << request.options.disk << request.options.network << request.options.gpu;
     else
         out << qint32(request.pid) << request.startTime << qint32(request.value);
     return payload;
@@ -61,7 +61,7 @@ std::optional<HelperRequest> decodeRequest(const QByteArray& payload)
     HelperRequest request;
     if (kind == HelperRequest::Sample) {
         request.kind = HelperRequest::Sample;
-        in >> request.options.kernelThreads >> request.options.disk >> request.options.network;
+        in >> request.options.kernelThreads >> request.options.disk >> request.options.network >> request.options.gpu;
     } else if (kind == HelperRequest::Signal || kind == HelperRequest::Nice) {
         request.kind = HelperRequest::Kind(kind);
         qint32 pid = 0, value = 0;
@@ -93,7 +93,13 @@ QByteArray encode(const Sample& sample)
     for (const Process& p : sample.processes) {
         out << qint32(p.pid) << qint32(p.ppid) << p.startTime << quint32(p.uid) << p.user << p.name << p.cmdline
             << p.cgroup << qint8(p.state) << p.kernelThread << qint32(p.priority) << qint32(p.nice) << p.cpu
-            << p.memory << p.disk << p.network;
+            << p.memory << p.disk << p.network << p.gpu << p.npu;
+    }
+    out << quint32(sample.drm.size());
+    for (const DrmDevice& device : sample.drm) {
+        out << device.pdev << device.accel << device.rates << device.memory << quint32(device.engines.size());
+        for (const auto& [name, percent] : device.engines)
+            out << name << percent;
     }
     return payload;
 }
@@ -122,7 +128,7 @@ std::optional<Sample> decodeSample(const QByteArray& payload)
         quint32 uid = 0;
         qint8 state = 0;
         in >> pid >> ppid >> p.startTime >> uid >> p.user >> p.name >> p.cmdline >> p.cgroup >> state >> p.kernelThread
-            >> priority >> nice >> p.cpu >> p.memory >> p.disk >> p.network;
+            >> priority >> nice >> p.cpu >> p.memory >> p.disk >> p.network >> p.gpu >> p.npu;
         if (in.status() != QDataStream::Ok)
             return std::nullopt;
         p.pid = pid;
@@ -132,7 +138,21 @@ std::optional<Sample> decodeSample(const QByteArray& payload)
         p.priority = priority;
         p.nice = nice;
     }
-    if (!in.atEnd())
+    quint32 devices = 0;
+    in >> devices;
+    if (in.status() != QDataStream::Ok || devices > 64)
+        return std::nullopt;
+    sample.drm.resize(devices);
+    for (DrmDevice& device : sample.drm) {
+        quint32 engines = 0;
+        in >> device.pdev >> device.accel >> device.rates >> device.memory >> engines;
+        if (in.status() != QDataStream::Ok || engines > 64)
+            return std::nullopt;
+        device.engines.resize(engines);
+        for (auto& [name, percent] : device.engines)
+            in >> name >> percent;
+    }
+    if (in.status() != QDataStream::Ok || !in.atEnd())
         return std::nullopt;
     return sample;
 }

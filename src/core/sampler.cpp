@@ -12,8 +12,9 @@
 
 namespace core {
 
-Sampler::Sampler(QByteArray root)
+Sampler::Sampler(QByteArray root, QByteArray sys)
     : m_root(std::move(root))
+    , m_sys(std::move(sys))
     , m_pageSize(sysconf(_SC_PAGESIZE))
 {
 }
@@ -63,19 +64,70 @@ void Sampler::readSlowFields(int rootFd, int pid, Known& known)
     known.cgroup = parseCgroup(read(rootFd, path));
 }
 
-std::optional<quint64> Sampler::socketTraffic(int rootFd, int pid)
+bool Sampler::asleep(QByteArrayView node)
 {
-    char path[32];
-    std::snprintf(path, sizeof path, "%d/fd", pid);
+    for (const auto& [known, sleeping] : m_nodes)
+        if (known == node)
+            return sleeping;
+    const QByteArray path = m_sys + "/class/drm/" + node + "/device/power/runtime_status";
+    const QByteArrayView status = read(AT_FDCWD, path.constData()).trimmed();
+    const bool sleeping = !status.isEmpty() && status != "active" && status != "unsupported";
+    m_nodes.emplace_back(node.toByteArray(), sleeping);
+    return sleeping;
+}
+
+void Sampler::countClient(const DrmClient& client, bool accel, double seconds, Sample& out,
+                          std::vector<std::pair<QByteArray, quint64>>& engines, quint64& memory)
+{
+    const auto [it, added] = m_clients.try_emplace({client.pdev, client.id});
+    Client& known = it->second;
+    if (!added && known.generation == m_generation)
+        return; // this client has been counted, here or in another process
+    auto device = std::find_if(out.drm.begin(), out.drm.end(), [&](const DrmDevice& d) { return d.pdev == client.pdev; });
+    if (device == out.drm.end()) {
+        device = out.drm.insert(out.drm.end(), DrmDevice());
+        device->pdev = client.pdev;
+        device->accel = accel;
+        device->rates = m_haveClients && seconds > 0;
+    }
+    device->memory += client.memory;
+    memory += client.memory;
+    for (const auto& [name, ns] : client.engines) {
+        // A client that opened since the last sample did all its work since.
+        quint64 before = 0;
+        for (const auto& [knownName, knownNs] : known.engines)
+            if (knownName == name)
+                before = knownNs;
+        const quint64 worked = ns >= before ? ns - before : 0;
+        auto add = [&](auto& list, auto amount) {
+            auto at = std::find_if(list.begin(), list.end(), [&](const auto& item) { return item.first == name; });
+            if (at == list.end())
+                list.emplace_back(name, amount);
+            else
+                at->second += amount;
+        };
+        add(engines, worked);
+        if (device->rates)
+            add(device->engines, 100.0 * double(worked) / (seconds * 1e9));
+    }
+    known.engines = client.engines;
+    known.generation = m_generation;
+}
+
+void Sampler::walkFds(int rootFd, Process& process, bool network, bool drm, double seconds, Sample& out)
+{
+    char path[48];
+    std::snprintf(path, sizeof path, "%d/fd", process.pid);
     const int fd = openat(rootFd, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (fd < 0)
-        return std::nullopt; // another user's process
+        return;
     DIR* dir = fdopendir(fd);
     if (!dir) {
         close(fd);
-        return std::nullopt;
+        return;
     }
-    quint64 moved = 0;
+    quint64 moved = 0, gpuMemory = 0, npuMemory = 0;
+    std::vector<std::pair<QByteArray, quint64>> gpuEngines, npuEngines;
     char target[64];
     while (const dirent* entry = readdir(dir)) {
         if (entry->d_name[0] < '0' || entry->d_name[0] > '9')
@@ -83,15 +135,37 @@ std::optional<quint64> Sampler::socketTraffic(int rootFd, int pid)
         const ssize_t n = readlinkat(fd, entry->d_name, target, sizeof target);
         if (n <= 0)
             continue;
-        const quint32 inode = socketInode(QByteArrayView(target, n));
-        const auto it = inode ? m_socketTable.find(inode) : m_socketTable.end();
-        if (it == m_socketTable.end() || it->second.claimed)
-            continue;
-        it->second.claimed = true;
-        moved += it->second.moved;
+        const QByteArrayView link(target, n);
+        if (network && link.startsWith("socket:")) {
+            const quint32 inode = socketInode(link);
+            const auto it = inode ? m_socketTable.find(inode) : m_socketTable.end();
+            if (it != m_socketTable.end() && !it->second.claimed) {
+                it->second.claimed = true;
+                moved += it->second.moved;
+            }
+        } else if (drm && (link.startsWith("/dev/dri/") || link.startsWith("/dev/accel/"))) {
+            const bool accel = link.startsWith("/dev/accel/");
+            // Some drivers wake the device to answer fdinfo. A sleeping
+            // GPU does no work, so nothing is lost by not asking.
+            if (!accel && asleep(link.sliced(9)))
+                continue;
+            std::snprintf(path, sizeof path, "%d/fdinfo/%.16s", process.pid, entry->d_name);
+            if (const auto client = parseDrmFdinfo(read(rootFd, path)))
+                countClient(*client, accel, seconds, out, accel ? npuEngines : gpuEngines, accel ? npuMemory : gpuMemory);
+        }
     }
     closedir(dir);
-    return moved;
+    if (network && m_haveSockets && seconds > 0)
+        process.network = double(moved) / seconds;
+    if (drm) {
+        process.npu = npuMemory;
+        if (m_haveClients && seconds > 0) {
+            quint64 busiest = 0;
+            for (const auto& engine : gpuEngines)
+                busiest = std::max(busiest, engine.second);
+            process.gpu = std::min(100.0, 100.0 * double(busiest) / (seconds * 1e9));
+        }
+    }
 }
 
 Sample Sampler::sample(qint64 now, const SampleOptions& options)
@@ -126,21 +200,29 @@ Sample Sampler::sample(qint64 now, const SampleOptions& options)
     bool network = false;
     if (options.network) {
         if (const auto sockets = m_sockets()) {
+            const bool first = !m_haveSockets;
             for (const SocketBytes& socket : *sockets) {
                 const auto [it, added] = m_socketTable.try_emplace(socket.inode);
                 Socket& known = it->second;
-                known.moved = added && !m_haveSockets ? 0 : socket.bytes >= known.bytes ? socket.bytes - known.bytes : 0;
+                known.moved = added && first ? 0 : socket.bytes >= known.bytes ? socket.bytes - known.bytes : 0;
                 known.bytes = socket.bytes;
                 known.generation = m_generation;
                 known.claimed = false;
             }
             std::erase_if(m_socketTable, [this](const auto& item) { return item.second.generation != m_generation; });
-            network = m_haveSockets && seconds > 0;
-            m_haveSockets = true;
+            network = true;
+        } else {
+            m_socketTable.clear();
         }
     } else {
         m_socketTable.clear();
+    }
+    if (!network)
         m_haveSockets = false;
+    m_nodes.clear();
+    if (!options.gpu) {
+        m_clients.clear();
+        m_haveClients = false;
     }
 
     out.processes.reserve(m_known.size() + 16);
@@ -206,15 +288,20 @@ Sample Sampler::sample(qint64 now, const SampleOptions& options)
             p.disk = double(*ioBytes - *known.ioBytes) / seconds;
         known.ioBytes = ioBytes;
 
-        if (network && !p.kernelThread)
-            if (const auto moved = socketTraffic(rootFd, pid))
-                p.network = double(*moved) / seconds;
+        if ((network || options.gpu) && !p.kernelThread)
+            walkFds(rootFd, p, network, options.gpu, seconds, out);
 
         out.processes.push_back(std::move(p));
     }
     closedir(dir);
 
     std::erase_if(m_known, [this](const auto& item) { return item.second.generation != m_generation; });
+    if (network)
+        m_haveSockets = true;
+    if (options.gpu) {
+        std::erase_if(m_clients, [this](const auto& item) { return item.second.generation != m_generation; });
+        m_haveClients = true;
+    }
     return out;
 }
 

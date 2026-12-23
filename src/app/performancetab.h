@@ -34,6 +34,8 @@ private:
         theme::Color color;
         const core::History* history;
         QString value;
+        double top = 100; // 0 fits the data, never below floor
+        double floor = 0;
     };
     struct Card {
         QString id;
@@ -45,11 +47,17 @@ private:
     std::vector<Device> devices() const;
     void rebuildCards(const std::vector<Device>& devices);
     void showDetail();
-    void showCores(bool grid);
+    // A grid of small graphs below or in place of the large one: the
+    // cores of the CPU, the engines of a GPU.
+    void showGrid(const std::vector<std::pair<QString, const core::History*>>& graphs, bool captions);
+    void showGpu(const QString& name);
+    void showNpu(const QString& name);
     static QString stats(const QList<QPair<QString, QString>>& pairs);
 
     const core::PerfHistory* m_history;
     QString m_selected;
+    QString m_shown; // m_selected, or the CPU while that device is not listed
+    bool m_gridCaptions = false;
     std::vector<Card> m_cards;
     QVBoxLayout* m_list;
     QLabel* m_title;

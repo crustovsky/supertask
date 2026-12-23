@@ -82,11 +82,12 @@ ProcessesTab::ProcessesTab(QSettings& state, QWidget* parent)
     header->setContextMenuPolicy(Qt::CustomContextMenu);
     header->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 
-    const QByteArray saved = state.value(QStringLiteral("processes/header2")).toByteArray();
+    const QByteArray saved = state.value(QStringLiteral("processes/header3")).toByteArray();
     if (saved.isEmpty() || !header->restoreState(saved)) {
         m_view->setColumnWidth(ProcessModel::Name, 320);
         m_view->setColumnWidth(ProcessModel::CommandLine, 400);
-        for (const int column : {ProcessModel::User, ProcessModel::Status, ProcessModel::Priority, ProcessModel::CommandLine})
+        for (const int column : {ProcessModel::User, ProcessModel::Status, ProcessModel::Npu, ProcessModel::Priority,
+                                 ProcessModel::CommandLine})
             m_view->setColumnHidden(column, true);
         m_view->sortByColumn(ProcessModel::Memory, Qt::DescendingOrder);
     } else {
@@ -178,12 +179,13 @@ core::SampleOptions ProcessesTab::sampleOptions() const
     options.kernelThreads = m_kernelThreads->isChecked();
     options.disk = !m_view->isColumnHidden(ProcessModel::Disk);
     options.network = !m_view->isColumnHidden(ProcessModel::Network);
+    options.gpu = !m_view->isColumnHidden(ProcessModel::Gpu) || !m_view->isColumnHidden(ProcessModel::Npu);
     return options;
 }
 
 void ProcessesTab::saveState(QSettings& state) const
 {
-    state.setValue(QStringLiteral("processes/header2"), m_view->header()->saveState());
+    state.setValue(QStringLiteral("processes/header3"), m_view->header()->saveState());
     state.setValue(QStringLiteral("processes/kernelThreads"), m_kernelThreads->isChecked());
 }
 
@@ -307,7 +309,8 @@ void ProcessesTab::showHeaderMenu(const QPoint& at)
         action->setChecked(!m_view->isColumnHidden(column));
         connect(action, &QAction::toggled, this, [this, column](bool shown) {
             m_view->setColumnHidden(column, !shown);
-            if (column == ProcessModel::Disk || column == ProcessModel::Network)
+            if (column == ProcessModel::Disk || column == ProcessModel::Network || column == ProcessModel::Gpu
+                || column == ProcessModel::Npu)
                 emit optionsChanged();
         });
     }

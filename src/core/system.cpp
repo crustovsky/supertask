@@ -185,9 +185,10 @@ QString parseCpuModel(QByteArrayView cpuinfo)
     return model;
 }
 
-SystemSampler::SystemSampler(QByteArray proc, QByteArray sys)
+SystemSampler::SystemSampler(QByteArray proc, QByteArray sys, QByteArray pciIds)
     : m_proc(std::move(proc))
     , m_sys(std::move(sys))
+    , m_drm(m_sys, std::move(pciIds))
 {
 }
 
@@ -195,6 +196,7 @@ void SystemSampler::setRoots(const QByteArray& proc, const QByteArray& sys)
 {
     m_proc = proc;
     m_sys = sys;
+    m_drm.setRoot(sys);
 }
 
 // The head of a file: all of every file read here but /proc/cpuinfo.
@@ -334,6 +336,8 @@ Performance SystemSampler::sample(qint64 now, bool detail)
     out.cpu.model = m_model;
     if (!detail)
         return out;
+    out.detail = true;
+    m_drm.sample(out.gpus, out.npus);
 
     out.cpu.load = parseLoadAvg(read(m_proc + "/loadavg"));
     out.cpu.uptime = parseUptime(read(m_proc + "/uptime"));
