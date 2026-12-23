@@ -31,6 +31,10 @@ Config Config::load(const QString& path)
     const QString theme = ini.value(QStringLiteral("theme/name")).toString().trimmed();
     if (!theme.isEmpty())
         config.theme = theme;
+    config.fontFamily = ini.value(QStringLiteral("font/family")).toString().trimmed();
+    const double size = ini.value(QStringLiteral("font/size")).toDouble(&ok);
+    if (ok && size > 0)
+        config.fontSize = qBound(6.0, size, 32.0);
     ini.beginGroup(QStringLiteral("colors"));
     // QSettings knows ";" as the comment sign. A line commented out with "#"
     // reaches it as a key, and is skipped here.
@@ -57,6 +61,12 @@ void Config::writeDefaults(const QString& path)
                "[theme]\n"
                "; catppuccin-mocha, or system for the platform theme.\n"
                "name=catppuccin-mocha\n"
+               "\n"
+               "[font]\n"
+               "; The font of the whole window. Without them, the platform's.\n"
+               ";family=\"Iosevka\"\n"
+               "; In points. A smaller font makes a tighter window.\n"
+               ";size=10\n"
                "\n"
                "[colors]\n"
                "; Single colours of the theme, as \"#rrggbb\" in quotes. The names:\n"

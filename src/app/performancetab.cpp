@@ -13,7 +13,9 @@
 #include <QSettings>
 #include <QToolButton>
 
+#include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace {
 
@@ -36,6 +38,21 @@ protected:
     }
     void enterEvent(QEnterEvent*) override { update(); }
     void leaveEvent(QEvent*) override { update(); }
+};
+
+// A label that gives way: its text is cut with an ellipsis when the window
+// is narrower than it. A model name must not set the width of the window.
+class ElidedLabel : public QLabel {
+public:
+    using QLabel::QLabel;
+    QSize minimumSizeHint() const override { return {0, QLabel::minimumSizeHint().height()}; }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.drawText(contentsRect(), int(alignment()), fontMetrics().elidedText(text(), Qt::ElideRight, contentsRect().width()));
+    }
 };
 
 QString degrees(const std::optional<double>& value)
@@ -75,7 +92,7 @@ PerformanceTab::PerformanceTab(core::PerfHistory* history, int refreshMs, QSetti
     QFont big = m_title->font();
     big.setPointSizeF(big.pointSizeF() * 1.6);
     m_title->setFont(big);
-    m_subtitle = new QLabel(this);
+    m_subtitle = new ElidedLabel(this);
     m_subtitle->setTextFormat(Qt::PlainText);
     m_subtitle->setAlignment(Qt::AlignRight | Qt::AlignBottom);
     // What the CPU graph shows, as on Windows: chosen from this button on
@@ -111,6 +128,9 @@ PerformanceTab::PerformanceTab(core::PerfHistory* history, int refreshMs, QSetti
     m_stats->setTextFormat(Qt::RichText);
     m_stats->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     m_stats->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    // As many figures to a line as fit (see setStats): the table never
+    // asks for a width of its own.
+    m_stats->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     QPalette dim = palette();
     dim.setColor(QPalette::WindowText, theme::color(theme::Dim));
     for (QLabel* label : {m_subtitle, m_scale, m_span, m_secondCaption, m_secondScale})
@@ -275,23 +295,57 @@ void PerformanceTab::refresh()
     showDetail();
 }
 
-QString PerformanceTab::stats(const QList<QPair<QString, QString>>& pairs)
+void PerformanceTab::setStats(const QList<QPair<QString, QString>>& pairs)
 {
-    // Name above value, four to a line. A value that could not be read
-    // leaves its cell out.
+    m_statPairs = pairs;
+    layoutStats();
+}
+
+void PerformanceTab::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    layoutStats();
+}
+
+void PerformanceTab::layoutStats()
+{
+    // Name above value, up to four to a line and fewer in a narrow window.
+    // A value that could not be read leaves its cell out.
+    constexpr int Gap = 20;
+    QFont large = m_stats->font();
+    large.setPointSizeF(large.pointSizeF() * 1.2); // "font-size:large"
+    const QFontMetrics small(m_stats->font()), big(large);
+    std::vector<int> widths;
+    for (const auto& [name, value] : m_statPairs)
+        if (!value.isEmpty())
+            widths.push_back(std::max(small.horizontalAdvance(name), big.horizontalAdvance(value)) + Gap);
+    // Columns take the width of their widest cell, so the widest cells
+    // decide how many fit.
+    std::ranges::sort(widths, std::greater<>());
+    int columns = 0;
+    for (int used = 0; columns < 4 && columns < int(widths.size()); ++columns) {
+        used += widths[size_t(columns)];
+        if (columns && used > m_stats->width())
+            break;
+    }
+    columns = std::max(1, columns);
+
     QString html = QStringLiteral("<table cellspacing='0' cellpadding='0'><tr>");
     int column = 0;
-    for (const auto& [name, value] : pairs) {
+    for (const auto& [name, value] : m_statPairs) {
         if (value.isEmpty())
             continue;
-        if (column && column % 4 == 0)
+        if (column && column % columns == 0)
             html += QStringLiteral("</tr><tr>");
-        html += QStringLiteral("<td style='padding:6px 28px 6px 0'><span style='color:%1'>%2</span><br>"
-                               "<span style='font-size:large'>%3</span></td>")
+        html += QStringLiteral("<td style='padding:5px %1px 5px 0'><span style='color:%2'>%3</span><br>"
+                               "<span style='font-size:large'>%4</span></td>")
+                    .arg(Gap)
                     .arg(theme::color(theme::Dim).name(), name.toHtmlEscaped(), value.toHtmlEscaped());
         ++column;
     }
-    return html + QStringLiteral("</tr></table>");
+    html += QStringLiteral("</tr></table>");
+    if (html != m_stats->text())
+        m_stats->setText(html);
 }
 
 void PerformanceTab::showGrid(const std::vector<std::pair<QString, const core::History*>>& graphs, bool captions)
@@ -356,7 +410,7 @@ void PerformanceTab::showGpu(const QString& name)
         if (g.sleeping) {
             // Asking a sleeping GPU anything wakes it, so nothing is asked.
             m_scale->setText(QStringLiteral("Sleeping"));
-            m_stats->setText(stats({{QStringLiteral("State"), QStringLiteral("Sleeping")}, {QStringLiteral("Driver"), g.driver}}));
+            setStats({{QStringLiteral("State"), QStringLiteral("Sleeping")}, {QStringLiteral("Driver"), g.driver}});
             return;
         }
         auto of = [](const std::optional<quint64>& used, const std::optional<quint64>& total) {
@@ -368,13 +422,13 @@ void PerformanceTab::showGpu(const QString& name)
         if (const std::optional<double> mhz = g.mhz)
             clock = QStringLiteral("%1 MHz").arg(std::lround(*mhz));
         m_scale->setText(QStringLiteral("% utilisation, and below it each engine  100%"));
-        m_stats->setText(stats({{QStringLiteral("Utilisation"), orBlank(g.busy, format::percent)},
+        setStats({{QStringLiteral("Utilisation"), orBlank(g.busy, format::percent)},
                                 {QStringLiteral("Dedicated memory"), of(g.vramUsed, g.vramTotal)},
                                 {QStringLiteral("Shared memory"), of(g.sharedUsed, g.sharedTotal)},
                                 {QStringLiteral("Temperature"), degrees(g.temperature)},
                                 {QStringLiteral("Power"), watts},
                                 {QStringLiteral("Clock"), clock},
-                                {QStringLiteral("Driver"), g.driver}}));
+                                {QStringLiteral("Driver"), g.driver}});
     }
 }
 
@@ -403,9 +457,9 @@ void PerformanceTab::showNpu(const QString& name)
         QString held;
         if (const std::optional<quint64> memory = n.memory)
             held = format::bytes(*memory);
-        m_stats->setText(stats({{QStringLiteral("State"), n.sleeping ? QStringLiteral("Sleeping") : QStringLiteral("Active")},
+        setStats({{QStringLiteral("State"), n.sleeping ? QStringLiteral("Sleeping") : QStringLiteral("Active")},
                                 {QStringLiteral("Utilisation"), orBlank(n.usage, format::percent)},
-                                {QStringLiteral("Memory in use"), held}}));
+                                {QStringLiteral("Memory in use"), held}});
     }
 }
 
@@ -438,7 +492,7 @@ void PerformanceTab::showDetail()
         m_subtitle->setText(c.model);
         m_scale->setText(QStringLiteral("% utilisation  100%"));
         m_graph->setSeries(&m_history->cpu);
-        m_stats->setText(stats({
+        setStats({
             {QStringLiteral("Utilisation"), orBlank(c.usage, format::percent)},
             {QStringLiteral("Speed"), c.mhz ? QStringLiteral("%1 GHz").arg(*c.mhz / 1000.0, 0, 'f', 2) : QString()},
             {QStringLiteral("Temperature"), degrees(c.temperature)},
@@ -447,7 +501,7 @@ void PerformanceTab::showDetail()
              c.load ? QStringLiteral("%1  %2  %3").arg(c.load->one, 0, 'f', 2).arg(c.load->five, 0, 'f', 2).arg(c.load->fifteen, 0, 'f', 2)
                     : QString()},
             {QStringLiteral("Up time"), c.uptime ? format::duration(*c.uptime) : QString()},
-        }));
+        });
     } else if (m_shown == QLatin1String("memory")) {
         m_title->setText(QStringLiteral("Memory"));
         m_graph->setSeries(&m_history->memory);
@@ -464,7 +518,7 @@ void PerformanceTab::showDetail()
         }
         if (const auto& z = now.memory.zram; z && z->stored)
             pairs << qMakePair(QStringLiteral("Zram"), QStringLiteral("%1 held in %2").arg(format::bytes(z->stored), format::bytes(z->used)));
-        m_stats->setText(stats(pairs));
+        setStats(pairs);
     } else if (disk || net) {
         m_title->setText(disk ? QStringLiteral("Disk (%1)").arg(name) : name);
     } else if (gpu || npu) {
@@ -485,11 +539,11 @@ void PerformanceTab::showDetail()
             if (d.name != name)
                 continue;
             m_subtitle->setText(d.model);
-            m_stats->setText(stats({{QStringLiteral("Active time"), orBlank(d.active, format::percent)},
+            setStats({{QStringLiteral("Active time"), orBlank(d.active, format::percent)},
                                     {QStringLiteral("Read"), orBlank(d.read, format::byteRate)},
                                     {QStringLiteral("Write"), orBlank(d.write, format::byteRate)},
                                     {QStringLiteral("Temperature"), degrees(d.temperature)},
-                                    {QStringLiteral("Capacity"), d.size ? format::bytes(d.size) : QString()}}));
+                                    {QStringLiteral("Capacity"), d.size ? format::bytes(d.size) : QString()}});
         }
     } else if (net) {
         const auto history = m_history->nets.find(name);
@@ -502,9 +556,9 @@ void PerformanceTab::showDetail()
             if (n.name != name)
                 continue;
             m_subtitle->setText(n.state == QLatin1String("unknown") ? QString() : n.state);
-            m_stats->setText(stats({{QStringLiteral("Receive"), orBlank(n.receive, format::bitRate)},
+            setStats({{QStringLiteral("Receive"), orBlank(n.receive, format::bitRate)},
                                     {QStringLiteral("Send"), orBlank(n.send, format::bitRate)},
-                                    {QStringLiteral("Link speed"), n.mbps ? QStringLiteral("%1 Mbps").arg(*n.mbps) : QString()}}));
+                                    {QStringLiteral("Link speed"), n.mbps ? QStringLiteral("%1 Mbps").arg(*n.mbps) : QString()}});
         }
     }
 }

@@ -96,6 +96,11 @@ refresh=1000
 ; catppuccin-mocha, or system for your platform theme
 name=catppuccin-mocha
 
+[font]
+; the font of the whole window; without them, your platform's
+;family="Iosevka"
+;size=10
+
 [colors]
 ; any single colour of the theme, by name
 ;highlight="#f5c2e7"

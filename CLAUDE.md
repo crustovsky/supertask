@@ -147,6 +147,9 @@ A list on the left with small graphs, the selected device large on the right.
 
 Temperatures come from hwmon (NVML for Nvidia).
 
+Text never sets the width of the tab: the model name is cut with an ellipsis
+and the figures take as many to a line as fit, four at most.
+
 ### GPU
 
 - AMD and Intel: per-engine time from `drm-*` keys in `/proc/<pid>/fdinfo`,
@@ -200,6 +203,8 @@ the app saves itself: window size, columns, sort, last tab, toggles.
 
 - `[general]` `refresh=1000` (ms)
 - `[theme]` `name=catppuccin-mocha` (default) or `system` (platform theme)
+- `[font]` `family=` and `size=` (points) for the whole window; unset, the
+  platform's font. No widget sets a font of its own, only a size relative to it
 - `[colors]` overrides single colours of the theme
 - Comments in the ini start with `;`. QSettings reads a `#` line as a key
 

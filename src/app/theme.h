@@ -29,8 +29,8 @@ enum Color {
     ColorCount
 };
 
-// Sets the application palette. Returns what the config asked for and did
-// not get, in words for the user.
+// Sets the application palette and font. Returns what the config asked for
+// and did not get, in words for the user.
 QStringList apply(const Config& config);
 
 QColor color(Color which);
