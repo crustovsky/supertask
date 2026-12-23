@@ -5,7 +5,9 @@
 
 #include <QAbstractButton>
 #include <QGridLayout>
+#include <QActionGroup>
 #include <QLabel>
+#include <QMenu>
 #include <QPainter>
 #include <QScrollArea>
 #include <QSettings>
@@ -77,7 +79,7 @@ PerformanceTab::PerformanceTab(core::PerfHistory* history, int refreshMs, QSetti
     m_subtitle->setTextFormat(Qt::PlainText);
     m_subtitle->setAlignment(Qt::AlignRight | Qt::AlignBottom);
     m_coreToggle = new QToolButton(this);
-    m_coreToggle->setText(QStringLiteral("Cores"));
+    m_coreToggle->setText(QStringLiteral("Logical processors"));
     m_coreToggle->setCheckable(true);
     m_coreToggle->setChecked(state.value(QStringLiteral("performance/cores"), false).toBool());
     m_scale = new QLabel(this);
@@ -126,6 +128,13 @@ PerformanceTab::PerformanceTab(core::PerfHistory* history, int refreshMs, QSetti
     layout->addLayout(detail, 1);
 
     connect(m_coreToggle, &QToolButton::toggled, this, &PerformanceTab::showDetail);
+    // As on Windows: a right-click on the CPU graph changes what it graphs.
+    m_coreToggle->setToolTip(QStringLiteral("One graph per logical processor. Also on a right-click of the graph."));
+    for (QWidget* graph : std::initializer_list<QWidget*>{m_graph, m_coreBox}) {
+        graph->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(graph, &QWidget::customContextMenuRequested, this,
+                [this, graph](const QPoint& at) { showGraphMenu(graph->mapToGlobal(at)); });
+    }
     refresh();
 }
 
@@ -296,6 +305,23 @@ void PerformanceTab::showGrid(const std::vector<std::pair<QString, const core::H
         m_coreGraphs[i]->setToolTip(graphs[i].first);
         m_coreGraphs[i]->setCaption(captions ? graphs[i].first : QString());
     }
+}
+
+void PerformanceTab::showGraphMenu(const QPoint& globalAt)
+{
+    if (m_shown != QLatin1String("cpu"))
+        return;
+    QMenu menu(this);
+    QMenu* change = menu.addMenu(QStringLiteral("Change graph to"));
+    auto* choice = new QActionGroup(&menu);
+    for (const bool cores : {false, true}) {
+        QAction* action = change->addAction(cores ? QStringLiteral("Logical processors") : QStringLiteral("Overall utilisation"));
+        action->setCheckable(true);
+        action->setChecked(m_coreToggle->isChecked() == cores);
+        choice->addAction(action);
+        connect(action, &QAction::triggered, m_coreToggle, [this, cores] { m_coreToggle->setChecked(cores); });
+    }
+    menu.exec(globalAt);
 }
 
 void PerformanceTab::showGpu(const QString& name)

@@ -50,6 +50,7 @@ private:
     // A grid of small graphs below or in place of the large one: the
     // cores of the CPU, the engines of a GPU.
     void showGrid(const std::vector<std::pair<QString, const core::History*>>& graphs, bool captions);
+    void showGraphMenu(const QPoint& globalAt);
     void showGpu(const QString& name);
     void showNpu(const QString& name);
     static QString stats(const QList<QPair<QString, QString>>& pairs);
