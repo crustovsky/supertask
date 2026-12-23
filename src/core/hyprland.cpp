@@ -54,8 +54,16 @@ Windows queryWindows(const QByteArray& socket)
 
 bool focusWindowOf(const QByteArray& socket, int pid)
 {
-    const auto reply = unixRequest(socket, "dispatch focuswindow pid:" + QByteArray::number(pid));
-    return reply && reply->startsWith("ok");
+    // Hyprland 0.5x with a Lua config takes dispatchers as Lua and answers
+    // the older wording with a syntax error; before that it is the other
+    // way round. Neither does harm when it is not understood.
+    const QByteArray window = "pid:" + QByteArray::number(pid);
+    for (const QByteArray& request : {"dispatch hl.dsp.focus({ window = \"" + window + "\" })", "dispatch focuswindow " + window}) {
+        const auto reply = unixRequest(socket, request);
+        if (reply && reply->startsWith("ok"))
+            return true;
+    }
+    return false;
 }
 
 } // namespace core
