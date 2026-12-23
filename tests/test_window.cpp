@@ -3,13 +3,16 @@
 #include "app/mainwindow.h"
 #include "app/navrail.h"
 #include "app/performancetab.h"
+#include "app/servicestab.h"
 #include "core/wire.h"
 
 #include <QAbstractButton>
+#include <QAbstractItemModelTester>
 #include <QAction>
 #include <QLabel>
 #include <QProcess>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
@@ -133,7 +136,7 @@ private slots:
         QVERIFY(!window.findChild<PerformanceTab*>());
         QCOMPARE(nav->current(), 0);
         const auto buttons = nav->findChildren<QAbstractButton*>();
-        QCOMPARE(buttons.size(), 3); // two pages and the admin switch
+        QCOMPARE(buttons.size(), 4); // three pages and the admin switch
         QCOMPARE(buttons[1]->toolTip(), QStringLiteral("Performance")); // an icon has no text; the tooltip names it
         QTest::mouseClick(buttons[1], Qt::LeftButton);
         QCOMPARE(nav->current(), 1);
@@ -142,6 +145,73 @@ private slots:
         QTest::qWait(600);
         window.grab();
         window.close();
+    }
+
+    void servicesRefreshInPlace()
+    {
+        auto service = [](const char* name, const char* active, const char* sub, const char* enabled, bool user, quint32 pid) {
+            core::Service s;
+            s.name = QLatin1String(name);
+            s.active = QLatin1String(active);
+            s.sub = QLatin1String(sub);
+            s.enabled = QLatin1String(enabled);
+            s.user = user;
+            s.mainPid = pid;
+            return s;
+        };
+        QTemporaryDir dir;
+        QSettings state(dir.filePath("state.ini"), QSettings::IniFormat);
+        ServicesTab tab(state);
+        auto* model = tab.findChild<ServiceModel*>();
+        QAbstractItemModelTester tester(model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        QSignalSpy resets(model, &QAbstractItemModel::modelReset);
+        QSignalSpy asked(&tab, &ServicesTab::actionRequested);
+        QSignalSpy gone(&tab, &ServicesTab::goToProcess);
+        auto action = [&](const char* text) -> QAction* {
+            for (QAction* a : tab.findChildren<QAction*>())
+                if (a->text() == QLatin1String(text))
+                    return a;
+            return nullptr;
+        };
+
+        tab.setServices({service("sshd.service", "active", "running", "enabled", false, 77),
+                         service("cups.service", "inactive", "dead", "disabled", false, 0),
+                         service("sshd.service", "active", "running", "static", true, 88)});
+        QCOMPARE(model->rowCount(), 3);
+        QVERIFY(!action("Stop")->isEnabled()); // nothing selected
+        QVERIFY(tab.select(QStringLiteral("sshd.service"), true)); // the user's, not the system's of the same name
+        auto* view = tab.findChild<QTreeView*>();
+        const QPersistentModelIndex selected(view->currentIndex());
+        QCOMPARE(QModelIndex(selected).siblingAtColumn(ServiceModel::Pid).data().toInt(), 88);
+        QVERIFY(action("Stop")->isEnabled());
+        QVERIFY(!action("Start")->isEnabled());
+        QVERIFY(!action("Enable")->isEnabled()); // static: nothing to enable
+        QVERIFY(!action("Disable")->isEnabled());
+        action("Restart")->trigger();
+        QCOMPARE(asked.last().at(0).toBool(), true);
+        QCOMPARE(asked.last().at(1).toString(), QStringLiteral("sshd.service"));
+        QCOMPARE(asked.last().at(2).toString(), QStringLiteral("restart"));
+        action("Go to process")->trigger();
+        QCOMPARE(gone.last().at(0).toInt(), 88);
+
+        // One service goes, one comes, one stops: the selection holds.
+        tab.setServices({service("new.service", "failed", "failed", "enabled", false, 0),
+                         service("sshd.service", "inactive", "dead", "static", true, 0),
+                         service("cups.service", "inactive", "dead", "disabled", false, 0)});
+        QCOMPARE(model->rowCount(), 3);
+        QVERIFY(selected.isValid());
+        QCOMPARE(view->currentIndex(), QModelIndex(selected));
+        QCOMPARE(QModelIndex(selected).siblingAtColumn(ServiceModel::State).data().toString(), QStringLiteral("dead"));
+        QVERIFY(action("Start")->isEnabled());
+        QVERIFY(!action("Go to process")->isEnabled());
+        QVERIFY(tab.select(QStringLiteral("cups.service"), false));
+        QVERIFY(action("Enable")->isEnabled());
+        QVERIFY(!tab.select(QStringLiteral("nothing.service"), false));
+        QCOMPARE(model->index(model->rowOf(QStringLiteral("new.service"), false), ServiceModel::State).data().toString(),
+                 QStringLiteral("failed (failed)"));
+        tab.setServices({});
+        QCOMPARE(model->rowCount(), 0);
+        QCOMPARE(resets.count(), 0);
     }
 
     // The helper as a stranger meets it: run as the user, no pkexec.

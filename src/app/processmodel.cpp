@@ -401,3 +401,14 @@ bool ProcessModel::alive(const Target& target) const
     const auto it = m_nodes.find(Key(target.pid, target.startTime));
     return it != m_nodes.end() && it->second->data.process.state != 'Z';
 }
+
+QModelIndex ProcessModel::indexOfPid(int pid) const
+{
+    const auto it = m_nodes.lower_bound(Key(pid, 0));
+    return it != m_nodes.end() && it->first.first == pid ? indexOf(it->second.get()) : QModelIndex();
+}
+
+QByteArray ProcessModel::cgroupOf(const QModelIndex& index) const
+{
+    return isProcess(index) ? nodeOf(index)->data.process.cgroup : QByteArray();
+}

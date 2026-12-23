@@ -14,6 +14,8 @@ Worker::Worker()
     , m_user(getuid())
 {
     m_helper.setParent(this); // so that it moves to the worker thread with this
+    m_services.setParent(this);
+    connect(&m_services, &ServiceBus::acted, this, &Worker::unitActed);
     connect(&m_helper, &HelperClient::ready, this, [this] { emit adminChanged(true, {}); });
     connect(&m_helper, &HelperClient::failed, this, [this](const QString& why) { emit adminChanged(false, why); });
 }
@@ -51,6 +53,10 @@ void Worker::sample(const Request& request)
     }
     snapshot->hasProcesses = request.processes;
     snapshot->performance = m_system.sample(now, request.detail);
+    if (request.services) {
+        snapshot->services = m_services.list();
+        snapshot->hasServices = true;
+    }
     bench::value("snapshot-us", timer.nsecsElapsed() / 1000);
     emit sampled(std::move(snapshot));
 
@@ -60,6 +66,11 @@ void Worker::sample(const Request& request)
         m_desktop = core::DesktopIndex::load(core::DesktopIndex::defaultDirs());
         bench::value("desktop-us", timer.nsecsElapsed() / 1000);
     }
+}
+
+void Worker::unitAction(bool user, const QString& unit, const QString& verb)
+{
+    m_services.act(user, unit, verb);
 }
 
 void Worker::actOnAll(const QList<Target>& targets, core::HelperRequest::Kind kind, int value)

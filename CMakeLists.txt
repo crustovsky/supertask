@@ -13,9 +13,9 @@ endif()
 option(BUILD_TESTING "Build the tests (needs Qt Test)" ON)
 option(SUPERTASK_WERROR "Treat compiler warnings as errors" OFF)
 
-# DBus joins with the Services tab. Every library linked is loaded before the
-# first frame, so none is linked ahead of the code that needs it.
-find_package(Qt6 6.10 REQUIRED COMPONENTS Core Gui Widgets)
+# QtDBus costs nothing at start: the Wayland platform plugin loads it anyway
+# (seen in /proc/<pid>/maps of a build that did not link it).
+find_package(Qt6 6.10 REQUIRED COMPONENTS Core Gui Widgets DBus)
 qt_standard_project_setup()
 
 add_compile_options(-Wall -Wextra -Wpedantic)

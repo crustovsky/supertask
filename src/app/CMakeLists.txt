@@ -14,9 +14,11 @@ qt_add_library(supertask_app STATIC
   processestab.cpp
   graph.cpp
   performancetab.cpp
+  servicebus.cpp
+  servicestab.cpp
   mainwindow.cpp
 )
-target_link_libraries(supertask_app PUBLIC supertask_core Qt6::Widgets)
+target_link_libraries(supertask_app PUBLIC supertask_core Qt6::Widgets Qt6::DBus)
 
 qt_add_executable(supertask main.cpp)
 target_compile_definitions(supertask PRIVATE SUPERTASK_VERSION="${PROJECT_VERSION}")

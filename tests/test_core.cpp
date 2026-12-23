@@ -3,6 +3,7 @@
 #include "core/hyprland.h"
 #include "core/procfs.h"
 #include "core/sampler.h"
+#include "core/services.h"
 #include "core/signal.h"
 #include "core/snapshot.h"
 #include "core/history.h"
@@ -165,8 +166,40 @@ private slots:
         QVERIFY(isManager(user + "/init.scope"));
         QVERIFY(isManager("/init.scope"));
         QVERIFY(!isManager(scope));
+        QCOMPARE(unitLabel("app-arch\\x2dupdate\\x2dtray@autostart"), QStringLiteral("app-arch-update-tray@autostart"));
+        QCOMPARE(unitLabel("plain\\x"), QStringLiteral("plain\\x")); // a cut escape is left as it is
         QCOMPARE(unitOf("/"), QByteArray());
         QCOMPARE(unitOf(""), QByteArray());
+    }
+
+    void services()
+    {
+        std::vector<Service> loaded(3);
+        loaded[0].name = QStringLiteral("sshd.service");
+        loaded[0].active = QStringLiteral("active");
+        loaded[1].name = QStringLiteral("getty@tty1.service");
+        loaded[2].name = QStringLiteral("transient.service");
+        const std::vector<UnitFile> files = {{QStringLiteral("sshd.service"), QStringLiteral("enabled")},
+                                             {QStringLiteral("getty@.service"), QStringLiteral("static")},
+                                             {QStringLiteral("cups.service"), QStringLiteral("disabled")},
+                                             {QStringLiteral("odd.socket"), QStringLiteral("enabled")}};
+        const auto merged = mergeUnits(loaded, files, true);
+        QCOMPARE(merged.size(), size_t(4)); // the three, and cups; no template, no socket
+        QCOMPARE(merged[0].enabled, QStringLiteral("enabled"));
+        QCOMPARE(merged[1].enabled, QStringLiteral("static")); // from its template
+        QCOMPARE(merged[2].enabled, QString());                // no file says
+        QCOMPARE(merged[3].name, QStringLiteral("cups.service"));
+        QCOMPARE(merged[3].active, QStringLiteral("inactive"));
+        QVERIFY(merged[3].user);
+        QVERIFY(mergeUnits({}, {}, false).empty());
+
+        QCOMPARE(serviceOf("/system.slice/sshd.service")->name, QStringLiteral("sshd.service"));
+        QVERIFY(!serviceOf("/system.slice/sshd.service")->user);
+        QVERIFY(serviceOf(user + "/session.slice/pipewire.service")->user);
+        QVERIFY(!serviceOf("/user.slice/user-1000.slice/user@1000.service")->user); // the manager is a system unit
+        QVERIFY(!serviceOf(user + "/app.slice/app-x-kitty-1.scope"));
+        QVERIFY(!serviceOf("/"));
+        QVERIFY(!serviceOf(""));
     }
 
     void hyprlandClients()

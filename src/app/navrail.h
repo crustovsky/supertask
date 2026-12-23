@@ -12,7 +12,7 @@ class QVBoxLayout;
 class NavRail : public QWidget {
     Q_OBJECT
 public:
-    enum Icon { Processes, Performance, Admin };
+    enum Icon { Processes, Performance, Services, Admin };
 
     explicit NavRail(QWidget* parent = nullptr);
 

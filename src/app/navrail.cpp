@@ -7,6 +7,8 @@
 #include <QPainterPath>
 #include <QVBoxLayout>
 
+#include <cmath>
+
 namespace {
 
 class NavButton : public QAbstractButton {
@@ -55,6 +57,20 @@ protected:
             for (const QPointF point : {QPointF(6, 11), QPointF(8, 6.5), QPointF(11, 14), QPointF(13, 10), QPointF(18.5, 10)})
                 pulse.lineTo(point);
             painter.drawPath(pulse);
+            break;
+        }
+        case NavRail::Services: { // a cog
+            painter.drawEllipse(QPointF(10, 10), 2.6, 2.6);
+            QPainterPath cog;
+            for (int tooth = 0; tooth < 8; ++tooth) {
+                const qreal angle = tooth * 0.785398;
+                for (const auto& [radius, turn] : {std::pair(5.4, -0.22), std::pair(8.0, -0.14), std::pair(8.0, 0.14), std::pair(5.4, 0.22)}) {
+                    const QPointF point(10 + radius * std::cos(angle + turn), 10 + radius * std::sin(angle + turn));
+                    cog.elementCount() ? cog.lineTo(point) : cog.moveTo(point);
+                }
+            }
+            cog.closeSubpath();
+            painter.drawPath(cog);
             break;
         }
         case NavRail::Admin: { // a shield, filled while admin mode is on

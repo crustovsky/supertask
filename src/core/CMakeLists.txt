@@ -7,6 +7,7 @@ qt_add_library(supertask_core STATIC
   unixsocket.cpp
   hyprland.cpp
   systemdunit.cpp
+  services.cpp
   grouping.cpp
   desktop.cpp
   snapshot.cpp

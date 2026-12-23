@@ -4,6 +4,7 @@
 #include "navrail.h"
 #include "performancetab.h"
 #include "processestab.h"
+#include "servicestab.h"
 
 #include <QApplication>
 #include <QCloseEvent>
@@ -43,6 +44,8 @@ MainWindow::MainWindow(const Config& config)
     m_pages->addWidget(m_processes);
     m_nav->addPage(NavRail::Performance, QStringLiteral("Performance"));
     m_pages->addWidget(new QWidget(m_pages));
+    m_nav->addPage(NavRail::Services, QStringLiteral("Services"));
+    m_pages->addWidget(new QWidget(m_pages));
     m_nav->addAdminSwitch(QStringLiteral("Admin mode: see and act on every process (asks for your password)"));
     auto* layout = new QHBoxLayout(central);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -56,6 +59,15 @@ MainWindow::MainWindow(const Config& config)
     connect(m_worker, &Worker::signalled, m_processes, &ProcessesTab::signalsFailed);
     connect(m_processes, &ProcessesTab::signalRequested, m_worker, &Worker::signalAll);
     connect(m_processes, &ProcessesTab::niceRequested, m_worker, &Worker::niceAll);
+    connect(m_processes, &ProcessesTab::goToService, this, [this](const QString& unit, bool user) {
+        m_wantedService = {unit, user};
+        m_nav->setCurrent(2);
+    });
+    connect(m_worker, &Worker::unitActed, this, [this](const QString& problem) {
+        if (m_services && !problem.isEmpty())
+            m_services->say(problem);
+        requestSample();
+    });
     connect(m_nav, &NavRail::adminRequested, m_worker, &Worker::setAdmin);
     connect(m_worker, &Worker::adminChanged, this, &MainWindow::onAdminChanged);
     connect(m_processes, &ProcessesTab::optionsChanged, this, &MainWindow::requestSample);
@@ -88,6 +100,7 @@ Request MainWindow::request() const
     request.processes = m_pages->currentWidget() == m_processes;
     request.options = m_processes->sampleOptions();
     request.detail = m_performance && m_pages->currentWidget() == m_performance;
+    request.services = m_services && m_pages->currentWidget() == m_services;
     return request;
 }
 
@@ -101,6 +114,18 @@ void MainWindow::openPage(int page)
         m_pages->insertWidget(1, m_performance);
         delete placeholder;
     }
+    if (page == 2 && !m_services) {
+        m_services = new ServicesTab(m_state, m_pages);
+        QWidget* placeholder = m_pages->widget(2);
+        m_pages->removeWidget(placeholder);
+        m_pages->insertWidget(2, m_services);
+        delete placeholder;
+        connect(m_services, &ServicesTab::actionRequested, m_worker, &Worker::unitAction);
+        connect(m_services, &ServicesTab::goToProcess, this, [this](int pid) {
+            m_wantedPid = pid;
+            m_nav->setCurrent(0);
+        });
+    }
     m_pages->setCurrentIndex(page);
     requestSample(); // what this page needs is not what the last sample held
 }
@@ -112,8 +137,20 @@ void MainWindow::onSampled(const core::SnapshotPtr& snapshot)
     // in it would lie about time.
     m_history.push(snapshot->performance);
     if (!paused()) {
-        if (snapshot->hasProcesses)
+        if (snapshot->hasProcesses) {
             m_processes->setSnapshot(snapshot);
+            // "Go to process" lands here: the tree is fresh again.
+            if (m_wantedPid && !m_processes->select(m_wantedPid))
+                m_processes->say(QStringLiteral("Process %1 is not listed. If it belongs to the system, it may be a "
+                                                "kernel thread or need admin mode.").arg(m_wantedPid));
+            m_wantedPid = 0;
+        }
+        if (m_services && snapshot->hasServices) {
+            m_services->setServices(snapshot->services);
+            if (!m_wantedService.first.isEmpty() && !m_services->select(m_wantedService.first, m_wantedService.second))
+                m_services->say(QStringLiteral("%1 is not among the services.").arg(m_wantedService.first));
+            m_wantedService.first.clear();
+        }
         if (m_performance && m_pages->currentWidget() == m_performance)
             m_performance->refresh();
     }
@@ -123,11 +160,13 @@ void MainWindow::onSampled(const core::SnapshotPtr& snapshot)
         QTimer::singleShot(250, this, &MainWindow::requestSample);
     // Development aids. SUPERTASK_GRAB=file.png saves the window once it
     // has rates and names; with QT_QPA_PLATFORM=offscreen that needs no
-    // display. SUPERTASK_TAB=performance opens that tab first, and
+    // display. SUPERTASK_TAB=performance or services opens that tab first, and
     // SUPERTASK_GRAB_AFTER=n waits for n samples, for graphs with a past.
     // SUPERTASK_BENCH_EXIT quits at the same point.
     if (m_samples == 1 && qEnvironmentVariable("SUPERTASK_TAB") == QLatin1String("performance"))
         m_nav->setCurrent(1);
+    if (m_samples == 1 && qEnvironmentVariable("SUPERTASK_TAB") == QLatin1String("services"))
+        m_nav->setCurrent(2);
     const int after = qEnvironmentVariableIsSet("SUPERTASK_GRAB_AFTER") ? qEnvironmentVariableIntValue("SUPERTASK_GRAB_AFTER") : 2;
     if (m_samples == after) {
         const QString grabTo = qEnvironmentVariable("SUPERTASK_GRAB");
@@ -196,5 +235,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
     m_processes->saveState(m_state);
     if (m_performance)
         m_performance->saveState(m_state);
+    if (m_services)
+        m_services->saveState(m_state);
     QMainWindow::closeEvent(event);
 }

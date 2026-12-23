@@ -22,6 +22,9 @@ bool isAppUnit(QByteArrayView cgroup);
 // The application id inside such a unit name ("firefox"), empty otherwise.
 QString appIdOf(QByteArrayView cgroup);
 
+// A unit name as a person would write it: systemd's \xNN escapes undone.
+QString unitLabel(QByteArrayView unit);
+
 // The scope a systemd instance itself runs in: PID 1 and "systemd --user".
 bool isManager(QByteArrayView cgroup);
 

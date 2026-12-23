@@ -3,6 +3,7 @@
 #include "bench.h"
 #include "format.h"
 #include "messagebar.h"
+#include "core/services.h"
 #include "processmodel.h"
 
 #include <QAction>
@@ -102,6 +103,11 @@ ProcessesTab::ProcessesTab(QSettings& state, QWidget* parent)
     m_endTree = new QAction(QStringLiteral("End process tree"), this);
     m_suspend = new QAction(QStringLiteral("Suspend"), this);
     m_resume = new QAction(QStringLiteral("Resume"), this);
+    m_service = new QAction(QStringLiteral("Go to service"), this);
+    connect(m_service, &QAction::triggered, this, [this] {
+        if (const auto service = core::serviceOf(m_model->cgroupOf(current())))
+            emit goToService(service->name, service->user);
+    });
     m_kernelThreads = new QAction(QStringLiteral("Kernel threads"), this);
     m_kernelThreads->setCheckable(true);
     m_kernelThreads->setChecked(state.value(QStringLiteral("processes/kernelThreads"), false).toBool());
@@ -203,6 +209,20 @@ void ProcessesTab::updateActions()
     const bool process = m_model->isProcess(current());
     for (QAction* action : {m_endTask, m_forceKill, m_endTree, m_suspend, m_resume, m_priority->menuAction()})
         action->setEnabled(process);
+    m_service->setEnabled(core::serviceOf(m_model->cgroupOf(current())).has_value());
+}
+
+bool ProcessesTab::select(int pid)
+{
+    const QModelIndex source = m_model->indexOfPid(pid);
+    if (!source.isValid())
+        return false;
+    m_filter->clear();
+    const QModelIndex index = m_proxy->mapFromSource(source);
+    m_view->setCurrentIndex(index);
+    m_view->scrollTo(index, QAbstractItemView::PositionAtCenter); // expands what is above it
+    m_view->setFocus();
+    return true;
 }
 
 void ProcessesTab::act(int signal, Scope scope)
@@ -272,6 +292,8 @@ void ProcessesTab::showRowMenu(const QPoint& at)
     menu.addSeparator();
     menu.addActions({m_suspend, m_resume});
     menu.addMenu(m_priority);
+    menu.addSeparator();
+    menu.addAction(m_service);
     menu.exec(m_view->viewport()->mapToGlobal(at));
 }
 

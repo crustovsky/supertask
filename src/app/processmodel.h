@@ -47,6 +47,8 @@ public:
     // The name of the first guarded process among the targets, or empty.
     QString guardedAmong(const QList<Target>& targets) const;
     bool alive(const Target& target) const;
+    QModelIndex indexOfPid(int pid) const;
+    QByteArray cgroupOf(const QModelIndex& index) const;
     int processCount() const { return int(m_nodes.size()); }
 
 private:

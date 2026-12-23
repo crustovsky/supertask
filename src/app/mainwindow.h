@@ -14,6 +14,7 @@
 
 class PerformanceTab;
 class ProcessesTab;
+class ServicesTab;
 class NavRail;
 class QStackedWidget;
 
@@ -46,6 +47,9 @@ private:
     QStackedWidget* m_pages;
     ProcessesTab* m_processes;
     PerformanceTab* m_performance = nullptr;
+    ServicesTab* m_services = nullptr;
+    std::pair<QString, bool> m_wantedService; // to select once the list has it
+    int m_wantedPid = 0;
     core::PerfHistory m_history;
     int m_refreshMs;
     QTimer m_timer;

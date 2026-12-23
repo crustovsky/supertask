@@ -26,8 +26,9 @@ justify its complexity cost. When two goals conflict, this order decides:
 ## Stack
 
 - C++23, CMake + Ninja, warnings as errors with `-DSUPERTASK_WERROR=ON` (dev, CI)
-- Qt 6.10 Widgets: Core, Gui, Widgets, Test. DBus joins with the Services tab:
-  a library linked is a library loaded before the first frame
+- Qt 6.10 Widgets: Core, Gui, Widgets, DBus, Test. A library linked is a library
+  loaded before the first frame; DBus is free because the Wayland platform
+  plugin loads it anyway
 - Local sockets (Hyprland, single instance) are plain `AF_UNIX`, not QtNetwork
 - Kernel data straight from `/proc`, `/sys` and netlink
 - NVML through `dlopen`, only on Nvidia and only when GPU data is first needed
@@ -157,7 +158,9 @@ Temperatures come from hwmon (NVML for Nvidia).
 
 systemd over D-Bus, system and user units: name, description, state, enabled,
 main PID, memory. Start, stop, restart, enable, disable. "Go to process" and
-"Go to service" link this tab and the tree. System units use polkit.
+"Go to service" link this tab and the tree. System units use polkit: systemd
+asks it itself when the call allows a prompt, so unit actions never go through
+the helper. The list is read only while the tab shows.
 
 ## Admin mode
 
@@ -169,7 +172,7 @@ A button, off at every start. The GUI never runs as root.
   `auth_admin_keep`): off at every start means nothing is remembered
 - The helper runs the same collector as root and talks over stdin and stdout.
   It exits when the pipe closes
-- It takes a fixed list of requests: sample, signal, set priority, unit action.
+- It takes a fixed list of requests: sample, signal, set priority.
   It validates every field and never runs a command or opens a path it is sent.
   Anything else makes it exit; it does not guess
 - `SUPERTASK_HELPER=<path>` runs a helper as the user, without `pkexec`: for

@@ -29,10 +29,13 @@ public:
     void say(const QString& message);
     void signalsFailed(const QStringList& failures);
     void setAdmin(bool on) { m_admin = on; }
+    // False when no such process is listed.
+    bool select(int pid);
 
 signals:
     void signalRequested(const QList<Target>& targets, int signal);
     void niceRequested(const QList<Target>& targets, int nice);
+    void goToService(const QString& unit, bool user);
     // What a sample must hold has changed: take one now.
     void optionsChanged();
 
@@ -63,6 +66,7 @@ private:
     QAction* m_suspend;
     QAction* m_resume;
     QAction* m_kernelThreads;
+    QAction* m_service;
     QMenu* m_priority;
     bool m_admin = false;
     bool m_firstRows = true;

@@ -5,6 +5,7 @@
 #include "desktop.h"
 #include "grouping.h"
 #include "sampler.h"
+#include "services.h"
 #include "system.h"
 
 #include <memory>
@@ -26,6 +27,8 @@ struct Snapshot {
     std::vector<Row> rows;
     System system;
     Performance performance;
+    bool hasServices = false; // read only while the Services tab shows
+    std::vector<Service> services;
 };
 
 using SnapshotPtr = std::shared_ptr<const Snapshot>;

@@ -64,6 +64,11 @@ QString appIdOf(QByteArrayView cgroup)
     return QString::fromUtf8(id);
 }
 
+QString unitLabel(QByteArrayView unit)
+{
+    return QString::fromUtf8(unescape(unit));
+}
+
 bool isManager(QByteArrayView cgroup)
 {
     return cgroup.endsWith("/init.scope");
