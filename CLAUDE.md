@@ -271,8 +271,8 @@ performance, admin mode, services, per-process network, GPU and NPU.
   carries an NPU busy figure (amdgpu_top reads it); its layout must be taken
   from the kernel source, not from memory
 - UDP per process: eBPF, in admin mode only
-- Never run by hand so far: `pkexec` with a password, a system unit action
-  through polkit, a session without Hyprland
+- Never run by hand so far: a system unit action through polkit, a session
+  without Hyprland
 
 ## Non-goals
 
