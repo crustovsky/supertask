@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# It builds and tests what it checks out, and writes nothing back.
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    # The same toolchain and library versions the app is developed on.
+    container: archlinux:latest
+    steps:
+      - name: Install toolchain and dependencies
+        run: pacman -Syu --noconfirm gcc cmake ninja pkgconf qt6-base ttf-dejavu
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSUPERTASK_WERROR=ON
+      - name: Build
+        run: cmake --build build
+      - name: Tests
+        # Headless: parsers and collectors against the made-up /proc and
+        # /sys trees, the tree model, and the window on the offscreen
+        # platform. Nothing here needs a compositor, systemd or a GPU.
+        run: ctest --test-dir build --output-on-failure
+      - name: Smoke runs
+        # The built app over the container's real /proc: every tab opened,
+        # a bad config, a second instance; each must exit cleanly.
+        run: tools/smoke.sh build/src/app/supertask
+
+  sanitize:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+      ASAN_OPTIONS: detect_leaks=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - name: Install toolchain and dependencies
+        run: pacman -Syu --noconfirm gcc cmake ninja pkgconf qt6-base ttf-dejavu
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      # The same tests and sessions as above, with every bad read, leak
+      # and undefined operation made a failure.
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSUPERTASK_WERROR=ON
+          "-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer"
+      - name: Build
+        run: cmake --build build
+      - name: Tests
+        run: ctest --test-dir build --output-on-failure --timeout 900
+      - name: Smoke runs
+        run: tools/smoke.sh build/src/app/supertask
+
+  tidy:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install toolchain and dependencies
+        run: pacman -Syu --noconfirm clang cmake ninja pkgconf qt6-base
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      # The checks in .clang-tidy; any finding fails.
+      - name: clang-tidy
+        run: tools/tidy.sh
+
+  packages:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install build dependencies
+        run: pacman -Syu --noconfirm base-devel git cmake ninja pkgconf qt6-base ttf-dejavu
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      # makepkg refuses to run as root; the package is built from this
+      # checkout, not from a release tarball, so it works without a tag.
+      - name: Build package
+        run: |
+          useradd -m builder
+          chown -R builder .
+          su builder -c "git config --global safe.directory '*' && tools/mkpkg.sh && tools/mktarball.sh && tools/checksums.sh"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: supertask-packages
+          path: |
+            packaging/aur/supertask-*.pkg.tar.zst
+            dist/supertask-*.tar.gz
+            dist/SHA256SUMS

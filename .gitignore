@@ -7,3 +7,5 @@ packaging/aur/*.pkg.tar.*
 packaging/aur/src/
 packaging/aur/pkg/
 packaging/aur/supertask/
+packaging/aur/*.tar.gz
+dist/
