@@ -4,18 +4,14 @@ Task manager for Linux with the workflow of the Windows one: apps with their
 processes nested under them, performance graphs, services. Opens instantly.
 Sibling of superfar (github.com/crustovsky/superfar): same stack, same habits.
 
-## First task, before any code
+## Target machine
 
-Ask the user to run this and paste the output. The GPU and NPU work depends on
-it. Record the hardware under "Target machine", then start milestone 1.
+Arch, Hyprland managed by uwsm, 20 CPUs.
 
-```bash
-lspci -k | grep -EA3 'VGA|3D|Display|accelerators'; ls /dev/accel 2>/dev/null
-```
-
-### Target machine
-
-Arch, Hyprland managed by uwsm. GPU and NPU: not known yet.
+- GPU: AMD Radeon 880M/890M (Strix Point), integrated, driver `amdgpu`,
+  `card1`. No Nvidia: the NVML path cannot be tested here
+- NPU: AMD XDNA, PCI `1022:17f0`, driver `amdxdna`, `/dev/accel/accel0`.
+  `lspci` lists it as a signal processing controller, not an accelerator
 
 ## Philosophy
 
@@ -30,7 +26,9 @@ justify its complexity cost. When two goals conflict, this order decides:
 ## Stack
 
 - C++23, CMake + Ninja, warnings as errors with `-DSUPERTASK_WERROR=ON` (dev, CI)
-- Qt 6 Widgets: Core, Gui, Widgets, DBus, Network (local socket only), Test
+- Qt 6.10 Widgets: Core, Gui, Widgets, Test. DBus joins with the Services tab:
+  a library linked is a library loaded before the first frame
+- Local sockets (Hyprland, single instance) are plain `AF_UNIX`, not QtNetwork
 - Kernel data straight from `/proc`, `/sys` and netlink
 - NVML through `dlopen`, only on Nvidia and only when GPU data is first needed
 
@@ -60,7 +58,8 @@ Anything new needs a one-line justification in the commit that adds it.
 5. App names and icons arrive after the process rows.
 6. The first sample has no rates. Show rows at once with blank CPU cells and
    take the second sample about 250 ms later.
-7. Single instance: a second launch raises the open window.
+7. Single instance: a second launch raises the open window. A Wayland client
+   cannot raise itself, so the second launch asks Hyprland to focus the first.
 
 ## Processes tab
 
@@ -76,12 +75,15 @@ Linux tools list too few. As on Windows, an app is something with a window:
    each window. A process that owns a window is an app. A process belongs to
    its nearest ancestor that is one, so a GUI app started from a terminal is
    its own app, not part of the terminal.
-2. **systemd units.** Processes left over in an `app-*.scope` or `app-*.service`
-   unit belong to that unit's app. `uwsm app` makes one per launch. This also
-   covers tray apps and children reparented to systemd.
-3. **Everything else** is Background (yours) or System (other users).
+2. **systemd units.** A process with no such ancestor, in the same `app.slice`
+   unit as an app, belongs to that app: children reparented to systemd. A unit
+   decides membership, not what is an app: `uwsm app` also starts daemons
+   (sunsetr, D-Bus services) in `app-*` units, and they have no window.
+3. **Everything else** is Background (yours) or System (other users), nested
+   by parent PID except under a systemd manager.
 
-Desktop files only supply name and icon. Without Hyprland, step 1 is skipped.
+Desktop files only supply name and icon. Without Hyprland there is no window
+list, and XDG app units (`app-*.scope`, `app-*.service`) are the apps.
 
 ### Tree
 
@@ -117,8 +119,9 @@ Split button, also on the right-click menu:
 - Dropdown: **Force kill** (SIGKILL), **End process tree**, **Suspend**,
   **Resume**, **Priority**
 - If End task has not worked after 5 s, an in-window bar offers Force kill
-- Signals go through a pidfd after checking the start time, so a reused PID is
-  never hit
+- Signals: open a pidfd, then check the start time, then signal through the
+  pidfd. In that order, so a reused PID is never hit
+- Priority needs root to raise, so it arrives with admin mode
 - PID 1, the compositor and the user's systemd need an extra confirmation
 
 ## Performance tab
@@ -174,6 +177,7 @@ the app saves itself: window size, columns, sort, last tab, toggles.
 - `[general]` `refresh=1000` (ms)
 - `[theme]` `name=catppuccin-mocha` (default) or `system` (platform theme)
 - `[colors]` overrides single colours of the theme
+- Comments in the ini start with `;`. QSettings reads a `#` line as a key
 
 A theme is a small table of named colours applied as a QPalette plus graph
 colours. No colour literals outside that table.
@@ -184,7 +188,7 @@ colours. No colour literals outside that table.
 src/core/      QtCore only: collectors, snapshot, app grouping, history
 src/app/       Widgets: window, process tree, graphs, services
 src/helper/    root helper: core plus the request loop
-tests/         QtTest, with fixtures/ holding saved /proc and /sys trees
+tests/         QtTest, with fixtures/ holding made-up /proc and /sys trees
 ```
 
 - Collectors turn text or bytes into plain structs and take their root path as
@@ -233,7 +237,9 @@ files so that stays possible.
 
 - Errors are returned, not thrown. A process that vanishes mid-read is normal,
   not an error
-- Every parser has a fixture test, including malformed and truncated input
+- Every parser has a fixture test, including malformed and truncated input.
+  Fixtures are made up (`tools/mkfixtures.sh`), never saved from a real
+  machine: a real `/proc` carries its owner's command lines
 - Check numbers against a known tool (`top`, `free`, `ss`, `nvidia-smi`) and
   note the comparison in the commit
 - What was not tested on real hardware is said so in the commit
