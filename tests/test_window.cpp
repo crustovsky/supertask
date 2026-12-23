@@ -97,6 +97,58 @@ private slots:
         QCOMPARE(saved.value("performance/device").toString(), QStringLiteral("cpu"));
     }
 
+    void performanceTabFitsANarrowWindow()
+    {
+        QTemporaryDir dir;
+        QSettings state(dir.filePath("state.ini"), QSettings::IniFormat);
+        core::SystemSampler sampler(FIXTURES "/proc-a", FIXTURES "/sys", FIXTURES "/pci.ids");
+        core::PerfHistory history;
+        history.push(sampler.sample(1'000'000'000, true));
+        history.push(sampler.sample(2'000'000'000, true));
+        PerformanceTab tab(&history, 1000, state);
+        const QLabel* stats = nullptr;
+        for (const QLabel* label : tab.findChildren<QLabel*>())
+            if (label->text().startsWith(QLatin1String("<table")))
+                stats = label;
+        QVERIFY(stats);
+        auto lines = [&] { return stats->text().count(QLatin1String("<tr>")); };
+
+        // The model name and the figures do not set the width: what is
+        // left of the minimum is the device list and the short captions.
+        tab.resize(1200, 600);
+        tab.grab();
+        const int wide = lines();
+        const int list = 250, margins = 24;
+        QVERIFY2(tab.minimumSizeHint().width() < list + margins + stats->sizeHint().width(),
+                 qPrintable(QString::number(tab.minimumSizeHint().width())));
+        tab.resize(tab.minimumSizeHint().width(), 600);
+        tab.grab();
+        QVERIFY2(lines() > wide, qPrintable(stats->text()));
+        QVERIFY2(stats->text().contains(QLatin1String("Up time")), qPrintable(stats->text()));
+    }
+
+    void configReadsTheFont()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("supertask.ini");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("[font]\nfamily=\"Iosevka\"\nsize=9.5\n");
+        file.close();
+        const Config config = Config::load(path);
+        QCOMPARE(config.fontFamily, QStringLiteral("Iosevka"));
+        QCOMPARE(config.fontSize, 9.5);
+        // Nothing asked: the platform's font stays.
+        QCOMPARE(Config().fontSize, 0.0);
+        QVERIFY(Config().fontFamily.isEmpty());
+
+        QFile small(path);
+        QVERIFY(small.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        small.write("[font]\nsize=1\n");
+        small.close();
+        QCOMPARE(Config::load(path).fontSize, 6.0); // still readable
+    }
+
     void performanceTabShowsGpusAndTheNpu()
     {
         QTemporaryDir dir;

@@ -28,6 +28,9 @@ public:
     void refresh();
     void saveState(QSettings& state) const;
 
+protected:
+    void resizeEvent(QResizeEvent* event) override;
+
 private:
     struct Device {
         QString id; // "cpu", "memory", "disk:nvme0n1", "net:wlan0"
@@ -55,7 +58,9 @@ private:
     void setPerCore(bool perCore);
     void showGpu(const QString& name);
     void showNpu(const QString& name);
-    static QString stats(const QList<QPair<QString, QString>>& pairs);
+    // The figures below the graphs, as names and values.
+    void setStats(const QList<QPair<QString, QString>>& pairs);
+    void layoutStats();
 
     core::PerfHistory* m_history;
     QString m_selected;
@@ -78,4 +83,5 @@ private:
     QMenu* m_graphMenu;
     bool m_perCore = true;
     QLabel* m_stats;
+    QList<QPair<QString, QString>> m_statPairs;
 };

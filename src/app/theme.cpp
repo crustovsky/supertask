@@ -3,6 +3,7 @@
 #include "config.h"
 
 #include <QApplication>
+#include <QFontDatabase>
 #include <QPalette>
 #include <QStyleFactory>
 
@@ -102,6 +103,18 @@ QStringList apply(const Config& config)
         QApplication::setPalette(palette());
     } else if (overridden) {
         QApplication::setPalette(palette());
+    }
+    if (!config.fontFamily.isEmpty() || config.fontSize > 0) {
+        QFont font = QApplication::font();
+        if (!config.fontFamily.isEmpty()) {
+            if (QFontDatabase::hasFamily(config.fontFamily))
+                font.setFamily(config.fontFamily);
+            else
+                problems << QStringLiteral("[font] family=%1 is not an installed font").arg(config.fontFamily);
+        }
+        if (config.fontSize > 0)
+            font.setPointSizeF(config.fontSize);
+        QApplication::setFont(font);
     }
     return problems;
 }

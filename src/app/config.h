@@ -9,6 +9,8 @@ struct Config {
     int refreshMs = 1000;
     QString theme = QStringLiteral("catppuccin-mocha");
     QHash<QString, QString> colors; // [colors] overrides, by colour name
+    QString fontFamily; // empty: the platform's
+    double fontSize = 0; // points; 0: the platform's
 
     static QString path();
     static QString statePath();
