@@ -44,7 +44,7 @@ QByteArray encode(const HelperRequest& request)
     out.setVersion(Version);
     out << quint8(request.kind);
     if (request.kind == HelperRequest::Sample)
-        out << request.options.kernelThreads << request.options.disk;
+        out << request.options.kernelThreads << request.options.disk << request.options.network;
     else
         out << qint32(request.pid) << request.startTime << qint32(request.value);
     return payload;
@@ -61,7 +61,7 @@ std::optional<HelperRequest> decodeRequest(const QByteArray& payload)
     HelperRequest request;
     if (kind == HelperRequest::Sample) {
         request.kind = HelperRequest::Sample;
-        in >> request.options.kernelThreads >> request.options.disk;
+        in >> request.options.kernelThreads >> request.options.disk >> request.options.network;
     } else if (kind == HelperRequest::Signal || kind == HelperRequest::Nice) {
         request.kind = HelperRequest::Kind(kind);
         qint32 pid = 0, value = 0;
@@ -93,7 +93,7 @@ QByteArray encode(const Sample& sample)
     for (const Process& p : sample.processes) {
         out << qint32(p.pid) << qint32(p.ppid) << p.startTime << quint32(p.uid) << p.user << p.name << p.cmdline
             << p.cgroup << qint8(p.state) << p.kernelThread << qint32(p.priority) << qint32(p.nice) << p.cpu
-            << p.memory << p.disk;
+            << p.memory << p.disk << p.network;
     }
     return payload;
 }
@@ -122,7 +122,7 @@ std::optional<Sample> decodeSample(const QByteArray& payload)
         quint32 uid = 0;
         qint8 state = 0;
         in >> pid >> ppid >> p.startTime >> uid >> p.user >> p.name >> p.cmdline >> p.cgroup >> state >> p.kernelThread
-            >> priority >> nice >> p.cpu >> p.memory >> p.disk;
+            >> priority >> nice >> p.cpu >> p.memory >> p.disk >> p.network;
         if (in.status() != QDataStream::Ok)
             return std::nullopt;
         p.pid = pid;

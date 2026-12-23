@@ -10,7 +10,7 @@ namespace {
 
 const char* const groupNames[3] = {"Apps", "Background", "System"};
 
-ProcessModel::Column numeric[] = {ProcessModel::Pid, ProcessModel::Cpu, ProcessModel::Memory, ProcessModel::Disk,
+ProcessModel::Column numeric[] = {ProcessModel::Pid, ProcessModel::Cpu, ProcessModel::Memory, ProcessModel::Disk, ProcessModel::Network,
                                   ProcessModel::Priority};
 
 bool isNumeric(int column)
@@ -25,9 +25,25 @@ void ProcessModel::Totals::add(const Totals& other)
     cpu += other.cpu;
     memory += other.memory;
     disk += other.disk;
+    network += other.network;
+    hasNetwork |= other.hasNetwork;
     hasCpu |= other.hasCpu;
     hasMemory |= other.hasMemory;
     hasDisk |= other.hasDisk;
+}
+
+ProcessModel::Totals ProcessModel::Totals::of(const core::Process& p)
+{
+    Totals own;
+    own.cpu = p.cpu.value_or(0);
+    own.memory = p.memory.value_or(0);
+    own.disk = p.disk.value_or(0);
+    own.network = p.network.value_or(0);
+    own.hasCpu = p.cpu.has_value();
+    own.hasMemory = p.memory.has_value();
+    own.hasDisk = p.disk.has_value();
+    own.hasNetwork = p.network.has_value();
+    return own;
 }
 
 ProcessModel::ProcessModel(QObject* parent)
@@ -152,11 +168,8 @@ void ProcessModel::setSnapshot(const core::SnapshotPtr& snapshot)
 
     for (Node& group : m_groups)
         group.total = Totals();
-    for (Node* node : nodes) {
-        const core::Process& p = node->data.process;
-        node->total = Totals{p.cpu.value_or(0), p.memory.value_or(0), p.disk.value_or(0),
-                             p.cpu.has_value(), p.memory.has_value(), p.disk.has_value()};
-    }
+    for (Node* node : nodes)
+        node->total = Totals::of(node->data.process);
     for (auto it = order.rbegin(); it != order.rend(); ++it)
         nodes[size_t(*it)]->parent->total.add(nodes[size_t(*it)]->total);
 
@@ -187,6 +200,8 @@ bool ProcessModel::before(const Node* a, const Node* b) const
             return order(number(a->total.hasMemory, double(a->total.memory)),
                          number(b->total.hasMemory, double(b->total.memory)));
         case Disk: return order(number(a->total.hasDisk, a->total.disk), number(b->total.hasDisk, b->total.disk));
+        case Network:
+            return order(number(a->total.hasNetwork, a->total.network), number(b->total.hasNetwork, b->total.network));
         case User: return QString::localeAwareCompare(pa.user, pb.user);
         case Status: return order(pa.state, pb.state);
         case Priority: return order(pa.nice, pb.nice);
@@ -254,9 +269,7 @@ const ProcessModel::Totals& ProcessModel::shown(const Node* node, Totals& own) c
 {
     if (node->group >= 0 || !node->expanded || node->children.empty())
         return node->total;
-    const core::Process& p = node->data.process;
-    own = Totals{p.cpu.value_or(0), p.memory.value_or(0), p.disk.value_or(0),
-                 p.cpu.has_value(), p.memory.has_value(), p.disk.has_value()};
+    own = Totals::of(node->data.process);
     return own;
 }
 
@@ -297,6 +310,7 @@ QVariant ProcessModel::data(const QModelIndex& index, int role) const
     case Cpu: return total.hasCpu ? QVariant(format::percent(total.cpu)) : QVariant();
     case Memory: return total.hasMemory ? QVariant(format::megabytes(total.memory)) : QVariant();
     case Disk: return total.hasDisk ? QVariant(format::megabytesPerSecond(total.disk)) : QVariant();
+    case Network: return total.hasNetwork ? QVariant(format::megabits(total.network)) : QVariant();
     }
     if (node->group >= 0)
         return {};
@@ -325,6 +339,10 @@ QVariant ProcessModel::headerData(int section, Qt::Orientation orientation, int 
         case Disk:
             return QStringLiteral("Bytes read from and written to storage per second. "
                                   "Blank for processes of other users.");
+        case Network:
+            return QStringLiteral("TCP traffic, sent plus received. UDP is not counted, so neither is QUIC or "
+                                  "HTTP/3, and a very short connection can be missed. Blank for processes of "
+                                  "other users.");
         case Priority: return QStringLiteral("Nice value: -20 is the highest priority, 19 the lowest.");
         }
         return {};
@@ -337,6 +355,7 @@ QVariant ProcessModel::headerData(int section, Qt::Orientation orientation, int 
     case Cpu: return QStringLiteral("CPU");
     case Memory: return QStringLiteral("Memory");
     case Disk: return QStringLiteral("Disk");
+    case Network: return QStringLiteral("Network");
     case User: return QStringLiteral("User");
     case Status: return QStringLiteral("Status");
     case Priority: return QStringLiteral("Priority");

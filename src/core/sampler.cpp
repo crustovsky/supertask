@@ -63,6 +63,37 @@ void Sampler::readSlowFields(int rootFd, int pid, Known& known)
     known.cgroup = parseCgroup(read(rootFd, path));
 }
 
+std::optional<quint64> Sampler::socketTraffic(int rootFd, int pid)
+{
+    char path[32];
+    std::snprintf(path, sizeof path, "%d/fd", pid);
+    const int fd = openat(rootFd, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0)
+        return std::nullopt; // another user's process
+    DIR* dir = fdopendir(fd);
+    if (!dir) {
+        close(fd);
+        return std::nullopt;
+    }
+    quint64 moved = 0;
+    char target[64];
+    while (const dirent* entry = readdir(dir)) {
+        if (entry->d_name[0] < '0' || entry->d_name[0] > '9')
+            continue;
+        const ssize_t n = readlinkat(fd, entry->d_name, target, sizeof target);
+        if (n <= 0)
+            continue;
+        const quint32 inode = socketInode(QByteArrayView(target, n));
+        const auto it = inode ? m_socketTable.find(inode) : m_socketTable.end();
+        if (it == m_socketTable.end() || it->second.claimed)
+            continue;
+        it->second.claimed = true;
+        moved += it->second.moved;
+    }
+    closedir(dir);
+    return moved;
+}
+
 Sample Sampler::sample(qint64 now, const SampleOptions& options)
 {
     Sample out;
@@ -89,6 +120,28 @@ Sample Sampler::sample(qint64 now, const SampleOptions& options)
     const double seconds = m_time ? double(now - m_time) / 1e9 : 0;
     m_time = now;
     ++m_generation;
+
+    // A socket first seen now has moved all its bytes since the last
+    // sample, unless this is the first look at sockets at all.
+    bool network = false;
+    if (options.network) {
+        if (const auto sockets = m_sockets()) {
+            for (const SocketBytes& socket : *sockets) {
+                const auto [it, added] = m_socketTable.try_emplace(socket.inode);
+                Socket& known = it->second;
+                known.moved = added && !m_haveSockets ? 0 : socket.bytes >= known.bytes ? socket.bytes - known.bytes : 0;
+                known.bytes = socket.bytes;
+                known.generation = m_generation;
+                known.claimed = false;
+            }
+            std::erase_if(m_socketTable, [this](const auto& item) { return item.second.generation != m_generation; });
+            network = m_haveSockets && seconds > 0;
+            m_haveSockets = true;
+        }
+    } else {
+        m_socketTable.clear();
+        m_haveSockets = false;
+    }
 
     out.processes.reserve(m_known.size() + 16);
     char path[32];
@@ -152,6 +205,10 @@ Sample Sampler::sample(qint64 now, const SampleOptions& options)
         if (ioBytes && known.ioBytes && seconds > 0 && *ioBytes >= *known.ioBytes)
             p.disk = double(*ioBytes - *known.ioBytes) / seconds;
         known.ioBytes = ioBytes;
+
+        if (network && !p.kernelThread)
+            if (const auto moved = socketTraffic(rootFd, pid))
+                p.network = double(*moved) / seconds;
 
         out.processes.push_back(std::move(p));
     }

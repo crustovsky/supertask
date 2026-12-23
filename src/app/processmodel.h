@@ -18,7 +18,7 @@
 class ProcessModel : public QAbstractItemModel {
     Q_OBJECT
 public:
-    enum Column { Name, Pid, Cpu, Memory, Disk, User, Status, Priority, CommandLine, ColumnCount };
+    enum Column { Name, Pid, Cpu, Memory, Disk, Network, User, Status, Priority, CommandLine, ColumnCount };
 
     explicit ProcessModel(QObject* parent = nullptr);
     ~ProcessModel() override;
@@ -56,9 +56,13 @@ private:
         double cpu = 0;
         quint64 memory = 0;
         double disk = 0;
+        double network = 0;
         bool hasCpu = false;
         bool hasMemory = false;
         bool hasDisk = false;
+        bool hasNetwork = false;
+
+        static Totals of(const core::Process& process);
 
         void add(const Totals& other);
     };

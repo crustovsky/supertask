@@ -1,6 +1,7 @@
 #include "core/desktop.h"
 #include "core/grouping.h"
 #include "core/hyprland.h"
+#include "core/netdiag.h"
 #include "core/procfs.h"
 #include "core/sampler.h"
 #include "core/services.h"
@@ -17,6 +18,11 @@
 
 #include <csignal>
 
+#include <linux/inet_diag.h>
+#include <linux/netlink.h>
+#include <linux/rtnetlink.h>
+#include <linux/sock_diag.h>
+#include <linux/tcp.h>
 #include <unistd.h>
 
 using namespace core;
@@ -44,6 +50,36 @@ const Process* find(const Sample& sample, int pid)
         if (p.pid == pid)
             return &p;
     return nullptr;
+}
+
+// One socket's answer as the kernel words it: header, inet_diag_msg, and
+// a tcp_info attribute of the given length.
+QByteArray diagMessage(quint32 inode, quint64 acked, quint64 received, size_t infoSize = sizeof(tcp_info))
+{
+    tcp_info info{};
+    info.tcpi_bytes_acked = acked;
+    info.tcpi_bytes_received = received;
+    inet_diag_msg diag{};
+    diag.idiag_inode = inode;
+    rtattr other{RTA_LENGTH(4), INET_DIAG_TOS};
+    rtattr attribute{static_cast<unsigned short>(RTA_LENGTH(infoSize)), INET_DIAG_INFO};
+    QByteArray body(reinterpret_cast<const char*>(&diag), sizeof diag);
+    body.append(reinterpret_cast<const char*>(&other), sizeof other).append(4, '\0');
+    body.append(reinterpret_cast<const char*>(&attribute), sizeof attribute);
+    body.append(reinterpret_cast<const char*>(&info), qsizetype(infoSize));
+    body.append(QByteArray(RTA_ALIGN(body.size()) - body.size(), '\0'));
+    nlmsghdr header{};
+    header.nlmsg_len = quint32(NLMSG_HDRLEN + body.size());
+    header.nlmsg_type = SOCK_DIAG_BY_FAMILY;
+    return QByteArray(reinterpret_cast<const char*>(&header), sizeof header) + body;
+}
+
+QByteArray diagEnd(quint16 type)
+{
+    nlmsghdr header{};
+    header.nlmsg_len = NLMSG_HDRLEN + 4;
+    header.nlmsg_type = type;
+    return QByteArray(reinterpret_cast<const char*>(&header), sizeof header) + QByteArray(4, '\0');
 }
 
 const QByteArray user = "/user.slice/user-1000.slice/user@1000.service";
@@ -439,6 +475,88 @@ private slots:
         QVERIFY(SystemSampler("/nonexistent", "/nonexistent").sample(1, true).disks.empty());
     }
 
+    void socketDiagnostics()
+    {
+        const QByteArray dump = diagMessage(5001, 1000, 500) + diagMessage(5002, 7, 0) + diagEnd(NLMSG_DONE);
+        bool done = false, failed = false;
+        auto sockets = parseInetDiag(dump, &done, &failed);
+        QCOMPARE(sockets.size(), size_t(2));
+        QCOMPARE(sockets[0].inode, 5001u);
+        QCOMPARE(sockets[0].bytes, 1500u);
+        QCOMPARE(sockets[1].bytes, 7u);
+        QVERIFY(done);
+        QVERIFY(!failed);
+
+        // Cut anywhere, it never reads past the end and never invents a socket.
+        for (qsizetype length = 0; length < dump.size(); ++length) {
+            done = false;
+            QVERIFY(parseInetDiag(QByteArrayView(dump).first(length), &done).size() <= 2);
+            QVERIFY(!done);
+        }
+        // A tcp_info from before the byte counters existed tells nothing.
+        QVERIFY(parseInetDiag(diagMessage(5001, 1, 1, 64)).empty());
+        // Lengths that lie.
+        QByteArray lying = diagMessage(5001, 1, 1);
+        lying[0] = char(0xff);
+        lying[1] = char(0xff);
+        QVERIFY(parseInetDiag(lying).empty());
+        lying = diagMessage(5001, 1, 1);
+        lying[0] = 3; // shorter than its own header
+        lying[1] = 0;
+        QVERIFY(parseInetDiag(lying).empty());
+        failed = false;
+        QVERIFY(parseInetDiag(diagEnd(NLMSG_ERROR) + dump, nullptr, &failed).empty());
+        QVERIFY(failed);
+        QVERIFY(parseInetDiag(QByteArray(100, '\xff')).empty());
+        QVERIFY(parseInetDiag("").empty());
+
+        QCOMPARE(socketInode("socket:[5001]"), 5001u);
+        QCOMPARE(socketInode("socket:[]"), 0u);
+        QCOMPARE(socketInode("socket:[12x]"), 0u);
+        QCOMPARE(socketInode("socket:[5001"), 0u);
+        QCOMPARE(socketInode("pipe:[5001]"), 0u);
+        QCOMPARE(socketInode("/dev/null"), 0u);
+        QCOMPARE(socketInode(""), 0u);
+
+        // The kernel itself: this test's own connection must be in the dump.
+        const auto live = querySockets();
+        QVERIFY(live.has_value());
+    }
+
+    void samplerMapsSocketsToProcesses()
+    {
+        Sampler sampler(FIXTURES "/proc-a");
+        std::vector<SocketBytes> table = {{5001, 1000}, {5002, 0}, {5003, 400}, {9999, 50000}};
+        sampler.setSocketSource([&] { return std::optional(table); });
+        SampleOptions options;
+        options.network = true;
+        const Sample first = sampler.sample(1'000'000'000, options);
+        QVERIFY(!find(first, 200)->network); // one look at the counters is not a rate
+
+        // Two seconds on: 5001 moved 3000 bytes, 5003 moved 600, 5002 closed
+        // and 5004 is new with 200 bytes, all of them moved since.
+        table = {{5001, 4000}, {5003, 1000}, {5004, 200}, {9999, 90000}};
+        sampler.setRoot(FIXTURES "/proc-b");
+        const Sample second = sampler.sample(3'000'000'000, options);
+        // The shared socket 5003 goes to whichever of the two is read
+        // first, and to that one only.
+        const double kitty = *find(second, 200)->network, child = *find(second, 300)->network;
+        QCOMPARE(kitty + child, 1800.0); // (3000 + 600) / 2 s, nothing twice
+        QVERIFY(kitty == 1800.0 || kitty == 1500.0);
+        QCOMPARE(*find(second, 400)->network, 0.0); // readable, no sockets
+        QVERIFY(!find(second, 1)->network); // its fds cannot be listed: blank
+
+        // The kernel does not answer: blank, not 0.
+        sampler.setSocketSource([] { return std::optional<std::vector<SocketBytes>>(); });
+        QVERIFY(!find(sampler.sample(4'000'000'000, options), 200)->network);
+        // The column is hidden: nothing is asked.
+        bool asked = false;
+        sampler.setSocketSource([&] { asked = true; return std::optional(table); });
+        options.network = false;
+        QVERIFY(!find(sampler.sample(5'000'000'000, options), 200)->network);
+        QVERIFY(!asked);
+    }
+
     void placing()
     {
         const QByteArray kittyScope = user + "/app.slice/app-graphical.slice/app-Hyprland-kitty-1.scope";
@@ -600,6 +718,7 @@ private slots:
         QCOMPARE(kitty->cmdline, QStringLiteral("/usr/bin/kitty --single-instance"));
         QCOMPARE(kitty->cgroup, find(original, 200)->cgroup);
         QVERIFY(!find(*back, 1)->disk); // a blank crosses the wire as a blank
+        QVERIFY(!kitty->network);
         // Cut anywhere, it is not a sample; nor is a count nothing backs.
         for (qsizetype length = 0; length < wire.size(); length += 7)
             QVERIFY(!decodeSample(wire.first(length)));

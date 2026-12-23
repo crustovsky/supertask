@@ -4,6 +4,7 @@ qt_add_library(supertask_core STATIC
   procfs.cpp
   sampler.cpp
   system.cpp
+  netdiag.cpp
   unixsocket.cpp
   hyprland.cpp
   systemdunit.cpp

@@ -52,6 +52,19 @@ proc proc-a 200 kitty 100 $PLAIN 10 5 2000 3000 1000 $USERSLICE/app.slice/app-gr
 proc proc-b 200 kitty 100 $PLAIN 60 55 2000 3500 1000 $USERSLICE/app.slice/app-graphical.slice/app-Hyprland-kitty-abc123.scope '/usr/bin/kitty\0--single-instance\0'
 io proc-a 200 1000 2000
 io proc-b 200 1501000 502000
+# kitty holds sockets 5001 and 5002, and 5003 together with its child 300,
+# which is listed first by neither tree's order mattering: see the test.
+for t in proc-a proc-b; do
+    mkdir -p $t/200/fd $t/300/fd
+    ln -s /dev/null $t/200/fd/0
+    ln -s 'socket:[5001]' $t/200/fd/5
+    ln -s 'socket:[5002]' $t/200/fd/6
+    ln -s 'socket:[5003]' $t/200/fd/7
+    ln -s 'socket:[5003]' $t/300/fd/3
+    ln -s 'anon_inode:[eventfd]' $t/300/fd/4
+    mkdir -p $t/400/fd   # readable, and no socket in it
+    ln -s /dev/null $t/400/fd/0
+done
 # PID 201 exits and the PID is taken by a new process; 500 is new.
 proc proc-a 201 bash 200 $PLAIN 40 0 2050 1000 500 $USERSLICE/app.slice/app-graphical.slice/app-Hyprland-kitty-abc123.scope 'bash\0'
 proc proc-b 201 sleep 200 $PLAIN 90 0 7000 300 200 $USERSLICE/app.slice/app-graphical.slice/app-Hyprland-kitty-abc123.scope 'sleep\0100\0'

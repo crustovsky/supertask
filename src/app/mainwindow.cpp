@@ -29,6 +29,8 @@ MainWindow::MainWindow(const Config& config)
     m_pending = true;
     const bool kernelThreads = m_state.value(QStringLiteral("processes/kernelThreads"), false).toBool();
     QMetaObject::invokeMethod(m_worker, [worker = m_worker, kernelThreads] {
+        // The window does not exist yet to say which columns show. Network
+        // is left for the second sample, which needs a first look anyway.
         Request first;
         first.options.kernelThreads = kernelThreads;
         worker->sample(first);

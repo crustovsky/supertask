@@ -82,7 +82,7 @@ ProcessesTab::ProcessesTab(QSettings& state, QWidget* parent)
     header->setContextMenuPolicy(Qt::CustomContextMenu);
     header->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 
-    const QByteArray saved = state.value(QStringLiteral("processes/header")).toByteArray();
+    const QByteArray saved = state.value(QStringLiteral("processes/header2")).toByteArray();
     if (saved.isEmpty() || !header->restoreState(saved)) {
         m_view->setColumnWidth(ProcessModel::Name, 320);
         m_view->setColumnWidth(ProcessModel::CommandLine, 400);
@@ -177,12 +177,13 @@ core::SampleOptions ProcessesTab::sampleOptions() const
     core::SampleOptions options;
     options.kernelThreads = m_kernelThreads->isChecked();
     options.disk = !m_view->isColumnHidden(ProcessModel::Disk);
+    options.network = !m_view->isColumnHidden(ProcessModel::Network);
     return options;
 }
 
 void ProcessesTab::saveState(QSettings& state) const
 {
-    state.setValue(QStringLiteral("processes/header"), m_view->header()->saveState());
+    state.setValue(QStringLiteral("processes/header2"), m_view->header()->saveState());
     state.setValue(QStringLiteral("processes/kernelThreads"), m_kernelThreads->isChecked());
 }
 
@@ -306,7 +307,7 @@ void ProcessesTab::showHeaderMenu(const QPoint& at)
         action->setChecked(!m_view->isColumnHidden(column));
         connect(action, &QAction::toggled, this, [this, column](bool shown) {
             m_view->setColumnHidden(column, !shown);
-            if (column == ProcessModel::Disk)
+            if (column == ProcessModel::Disk || column == ProcessModel::Network)
                 emit optionsChanged();
         });
     }

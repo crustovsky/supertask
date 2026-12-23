@@ -19,6 +19,11 @@ QString megabytesPerSecond(double bytes)
     return QLocale().toString(bytes / (1024.0 * 1024.0), 'f', 1) + QStringLiteral(" MB/s");
 }
 
+QString megabits(double bytesPerSecond)
+{
+    return QLocale().toString(bytesPerSecond * 8.0 / 1e6, 'f', 1) + QStringLiteral(" Mbps");
+}
+
 QString gigabytes(quint64 bytes)
 {
     return QLocale().toString(double(bytes) / (1024.0 * 1024.0 * 1024.0), 'f', 1) + QStringLiteral(" GB");
