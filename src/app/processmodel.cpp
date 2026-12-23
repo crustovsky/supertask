@@ -268,6 +268,20 @@ void ProcessModel::sort(int column, Qt::SortOrder order)
     resort();
 }
 
+bool ProcessModel::expanded(const QModelIndex& index) const
+{
+    return index.isValid() && nodeOf(index)->expanded;
+}
+
+std::pair<int, quint64> ProcessModel::idOf(const QModelIndex& index) const
+{
+    if (!index.isValid())
+        return {0, 0};
+    const Node* node = nodeOf(index);
+    return node->group >= 0 ? std::pair<int, quint64>(-1 - node->group, 0)
+                            : std::pair<int, quint64>(node->data.process.pid, node->data.process.startTime);
+}
+
 void ProcessModel::setExpanded(const QModelIndex& index, bool expanded)
 {
     Node* node = nodeOf(index);
@@ -308,7 +322,11 @@ QVariant ProcessModel::data(const QModelIndex& index, int role) const
     if (role == Qt::DecorationRole)
         return column == Name && !node->data.icon.isEmpty() ? QVariant(iconOf(node->data.icon)) : QVariant();
     if (role == Qt::ToolTipRole)
-        return column == Name && node->group < 0 ? QVariant(p.cmdline) : QVariant();
+        // Escaped: a tooltip that looks like markup is rendered as markup,
+        // and a command line may hold anything, an <img> of a FIFO included.
+        return column == Name && node->group < 0 && !p.cmdline.isEmpty()
+            ? QVariant(QStringLiteral("<qt>%1</qt>").arg(p.cmdline.toHtmlEscaped()))
+            : QVariant();
     if (role != Qt::DisplayRole)
         return {};
 

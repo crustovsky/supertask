@@ -29,6 +29,7 @@ public:
     void say(const QString& message);
     void signalsFailed(const QStringList& failures);
     void setAdmin(bool on) { m_admin = on; }
+    void restoreExpansion(const QModelIndex& parent, int first, int last);
     // False when no such process is listed.
     bool select(int pid);
 

@@ -27,6 +27,10 @@ public:
     // A collapsed row shows the total of its children, an expanded row its
     // own numbers. The view says which rows are which.
     void setExpanded(const QModelIndex& index, bool expanded);
+    bool expanded(const QModelIndex& index) const;
+    // What a row is, wherever it stands: a process by PID and start time,
+    // a group by a negative number. {0, 0} for no row.
+    std::pair<int, quint64> idOf(const QModelIndex& index) const;
 
     QModelIndex index(int row, int column, const QModelIndex& parent = {}) const override;
     QModelIndex parent(const QModelIndex& child) const override;

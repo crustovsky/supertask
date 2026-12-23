@@ -185,6 +185,7 @@ void attachDrm(std::vector<GpuState>& gpus, std::vector<NpuState>& npus, const s
         for (GpuState& gpu : gpus) {
             if (gpu.name != name || !device.rates)
                 continue;
+            gpu.rates = true;
             for (const auto& [engine, percent] : device.engines)
                 gpu.engines.emplace_back(QString::fromUtf8(engine), std::min(100.0, percent));
             // amdgpu's own figure is the 3D engine alone: a video encode

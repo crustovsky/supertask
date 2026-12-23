@@ -44,6 +44,7 @@ private slots:
     void initTestCase()
     {
         QStandardPaths::setTestModeEnabled(true);
+        QLocale::setDefault(QLocale::c()); // numbers are compared as text
         QFile::remove(Config::statePath()); // what an earlier run left open is not this run's start
     }
     void cleanup() { QFile::remove(Config::statePath()); }
@@ -81,7 +82,12 @@ private slots:
         core::Performance without = history.latest;
         without.disks.clear();
         history.push(without);
+        // The sample arrives while another tab shows: nothing refreshes
+        // this one, and it is painted as it stands when the user returns.
+        tab.grab();
+        QCOMPARE(history.disks.size(), size_t(1));
         tab.refresh();
+        QCOMPARE(history.disks.size(), size_t(0));
         tab.grab();
         QCOMPARE(cards(), 8);
         QCOMPARE(tab.findChild<QLabel*>(QStringLiteral("title"))->text(), QStringLiteral("CPU"));
@@ -152,6 +158,18 @@ private slots:
         QVERIFY2(all.contains(QStringLiteral("NPU Made Up")), qPrintable(all));
         QVERIFY2(all.contains(QStringLiteral("Sleeping")), qPrintable(all));
         QVERIFY2(all.contains(QStringLiteral("Memory held by its clients")), qPrintable(all));
+
+        // The encoding process exits: its engine is idle from then on, not
+        // stopped at 57%.
+        core::Performance after = sampler.sample(4'500'000'000, true);
+        core::attachDrm(after.gpus, after.npus, {core::DrmDevice{"0000:62:00.0", false, true, {{"gfx", 10.0}}, 0}});
+        history.push(after);
+        const core::History& enc = history.gpus.at(QStringLiteral("0000:62:00.0")).engines.at(QStringLiteral("enc"));
+        QCOMPARE(enc.size(), 4);
+        QCOMPARE(enc.at(3), 0.0);
+        // A sample without engine rates says nothing about any engine.
+        history.push(sampler.sample(4'700'000'000, true));
+        QCOMPARE(enc.size(), 4);
 
         // A sample for another tab says nothing about the GPUs: their past stays.
         history.push(sampler.sample(5'000'000'000, false));

@@ -21,7 +21,7 @@ class QVBoxLayout;
 class PerformanceTab : public QWidget {
     Q_OBJECT
 public:
-    PerformanceTab(const core::PerfHistory* history, int refreshMs, QSettings& state, QWidget* parent = nullptr);
+    PerformanceTab(core::PerfHistory* history, int refreshMs, QSettings& state, QWidget* parent = nullptr);
 
     // The history has a new sample.
     void refresh();
@@ -54,7 +54,7 @@ private:
     void showNpu(const QString& name);
     static QString stats(const QList<QPair<QString, QString>>& pairs);
 
-    const core::PerfHistory* m_history;
+    core::PerfHistory* m_history;
     QString m_selected;
     QString m_shown; // m_selected, or the CPU while that device is not listed
     bool m_gridCaptions = false;

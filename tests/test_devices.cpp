@@ -7,7 +7,9 @@
 #include "core/sampler.h"
 #include "core/system.h"
 
+#include <QDir>
 #include <QFile>
+#include <QTemporaryDir>
 #include <QTest>
 
 #include <linux/inet_diag.h>
@@ -181,6 +183,8 @@ private slots:
         Performance unplugged = second;
         unplugged.disks.clear();
         history.push(unplugged);
+        QCOMPARE(history.disks.size(), size_t(1)); // kept until whoever draws it lets go
+        history.prune();
         QVERIFY(history.disks.empty());
 
         History ring;
@@ -369,6 +373,45 @@ private slots:
         QVERIFY(!find(off, 200)->gpu && !find(off, 400)->npu && off.drm.empty());
         options.gpu = true;
         QVERIFY(!find(sampler.sample(6'000'000'000, options), 200)->gpu);
+    }
+
+    // A GPU sleeps, is not read, and wakes. What its clients did before
+    // it slept is not the work of the sample that finds it awake.
+    void aWakingGpuDidNotJustWorkAnHour()
+    {
+        QTemporaryDir dir;
+        const QString proc = dir.filePath("proc"), status = dir.filePath("sys/class/drm/renderD200/device/power/runtime_status");
+        QVERIFY(QDir().mkpath(proc + "/200/fdinfo") && QDir().mkpath(proc + "/200/fd"));
+        QVERIFY(QDir().mkpath(QFileInfo(status).path()));
+        for (const char* file : {"stat", "meminfo", "200/stat", "200/statm"})
+            QVERIFY(QFile::copy(QStringLiteral(FIXTURES "/proc-a/") + file, proc + '/' + file));
+        QVERIFY(QFile::link(QStringLiteral("/dev/dri/renderD200"), proc + "/200/fd/3"));
+        auto write = [](const QString& path, const QByteArray& text) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(text) == text.size();
+        };
+        const QByteArray hour = "drm-client-id:\t5\ndrm-pdev:\t0000:01:00.0\ndrm-engine-gfx:\t3600000000000 ns\n";
+        QVERIFY(write(proc + "/200/fdinfo/3", hour));
+        QVERIFY(write(status, "active\n"));
+
+        Sampler sampler(proc.toUtf8(), dir.filePath("sys").toUtf8());
+        SampleOptions options;
+        options.gpu = true;
+        sampler.sample(1'000'000'000, options);
+        QCOMPARE(*find(sampler.sample(2'000'000'000, options), 200)->gpu, 0.0);
+        QVERIFY(write(status, "suspended\n"));
+        for (const qint64 second : {3, 4})
+            QVERIFY(sampler.sample(second * 1'000'000'000, options).drm.empty());
+        QVERIFY(write(status, "active\n"));
+        const Sample woke = sampler.sample(5'000'000'000, options);
+        QCOMPARE(*find(woke, 200)->gpu, 0.0);
+        QCOMPARE(woke.drm.size(), size_t(1));
+        QVERIFY(!woke.drm[0].rates && woke.drm[0].engines.empty());
+        // From the next sample on it is measured again.
+        QVERIFY(write(proc + "/200/fdinfo/3", QByteArray(hour).replace("3600000000000", "3600500000000")));
+        const Sample working = sampler.sample(6'000'000'000, options);
+        QCOMPARE(*find(working, 200)->gpu, 50.0);
+        QCOMPARE(working.drm[0].engines[0].second, 50.0);
     }
 
     void gpusAndNpus()

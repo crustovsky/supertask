@@ -23,6 +23,7 @@ struct GpuState {
     std::optional<double> temperature;
     std::optional<double> mhz;
     std::vector<std::pair<QString, double>> engines; // percent each, of the readable clients
+    bool rates = false; // the engines were measured: one not listed is at 0
 };
 
 struct NpuState {

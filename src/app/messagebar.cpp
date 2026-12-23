@@ -16,6 +16,8 @@ MessageBar::MessageBar(QWidget* parent)
     p.setColor(QPalette::WindowText, theme::color(theme::BarText));
     setPalette(p);
     setAutoFillBackground(true);
+    // Process and unit names end up here. They are words, never markup.
+    m_text->setTextFormat(Qt::PlainText);
     m_text->setWordWrap(true);
     auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(10, 6, 10, 6);

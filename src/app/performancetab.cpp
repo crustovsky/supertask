@@ -48,7 +48,7 @@ QString orBlank(const std::optional<double>& value, QString (*show)(double))
 
 } // namespace
 
-PerformanceTab::PerformanceTab(const core::PerfHistory* history, int refreshMs, QSettings& state, QWidget* parent)
+PerformanceTab::PerformanceTab(core::PerfHistory* history, int refreshMs, QSettings& state, QWidget* parent)
     : QWidget(parent)
     , m_history(history)
     , m_selected(state.value(QStringLiteral("performance/device"), QStringLiteral("cpu")).toString())
@@ -68,10 +68,13 @@ PerformanceTab::PerformanceTab(const core::PerfHistory* history, int refreshMs, 
 
     m_title = new QLabel(this);
     m_title->setObjectName(QStringLiteral("title"));
+    // Model names come from the hardware and are shown as they are.
+    m_title->setTextFormat(Qt::PlainText);
     QFont big = m_title->font();
     big.setPointSizeF(big.pointSizeF() * 1.6);
     m_title->setFont(big);
     m_subtitle = new QLabel(this);
+    m_subtitle->setTextFormat(Qt::PlainText);
     m_subtitle->setAlignment(Qt::AlignRight | Qt::AlignBottom);
     m_coreToggle = new QToolButton(this);
     m_coreToggle->setText(QStringLiteral("Cores"));
@@ -212,6 +215,15 @@ void PerformanceTab::rebuildCards(const std::vector<Device>& devices)
 
 void PerformanceTab::refresh()
 {
+    // Every graph is pointed anew below, so this is the one moment the
+    // past of a device that left can go.
+    for (const Card& card : m_cards)
+        card.graph->setSeries(nullptr);
+    for (Graph* graph : m_coreGraphs)
+        graph->setSeries(nullptr);
+    m_graph->setSeries(nullptr);
+    m_second->setSeries(nullptr);
+    m_history->prune();
     const std::vector<Device> list = devices();
     bool same = list.size() == m_cards.size();
     for (size_t i = 0; same && i < list.size(); ++i)

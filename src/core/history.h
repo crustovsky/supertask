@@ -63,6 +63,20 @@ struct PerfHistory {
     std::map<QString, NpuHistory> npus;
     Performance latest;
 
+    // The past of a drive or an interface that is gone is dropped. Not by
+    // push: graphs hold pointers into these maps, so whoever owns the
+    // graphs calls this just before pointing them anew.
+    void prune()
+    {
+        auto drop = [](auto& kept, const auto& present) {
+            std::erase_if(kept, [&](const auto& item) {
+                return std::none_of(present.begin(), present.end(), [&](const auto& p) { return p.name == item.first; });
+            });
+        };
+        drop(disks, latest.disks);
+        drop(nets, latest.nets);
+    }
+
     // A value that could not be read leaves no point: the graph has a
     // shorter past, not a false zero.
     void push(const Performance& now)
@@ -77,13 +91,6 @@ struct PerfHistory {
         }
         if (const auto& m = now.memory.info; m && m->total)
             memory.push(100.0 * double(m->total - m->available) / double(m->total));
-        auto prune = [](auto& kept, const auto& present) {
-            std::erase_if(kept, [&](const auto& item) {
-                return std::none_of(present.begin(), present.end(), [&](const auto& p) { return p.name == item.first; });
-            });
-        };
-        prune(disks, now.disks);
-        prune(nets, now.nets);
         for (const DiskState& disk : now.disks) {
             DiskHistory& h = disks[disk.name];
             if (disk.active)
@@ -101,6 +108,12 @@ struct PerfHistory {
                 h.busy.push(*gpu.busy);
             for (const auto& [engine, percent] : gpu.engines)
                 h.engines[engine].push(percent);
+            // A driver lists an engine only for clients that used it. One
+            // whose last client left is idle, not stopped in time.
+            if (gpu.rates)
+                for (auto& [engine, past] : h.engines)
+                    if (std::none_of(gpu.engines.begin(), gpu.engines.end(), [&](const auto& e) { return e.first == engine; }))
+                        past.push(0);
         }
         for (const NpuState& npu : now.npus) {
             NpuHistory& h = npus[npu.name];

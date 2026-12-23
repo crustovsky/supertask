@@ -125,6 +125,10 @@ private:
     };
     std::map<std::pair<QByteArray, quint64>, Client> m_clients;
     bool m_haveClients = false;
+    // The devices that had clients in the last sample. A client of any
+    // other device is new to us, not new: a GPU that slept was not read,
+    // and what its clients did before is not this interval's work.
+    std::vector<QByteArray> m_devices;
     long m_pageSize = 4096;
     char m_buffer[4096];
 };

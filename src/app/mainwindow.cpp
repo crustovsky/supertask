@@ -93,7 +93,10 @@ MainWindow::~MainWindow()
 
 bool MainWindow::paused() const
 {
-    return QGuiApplication::keyboardModifiers() & Qt::ControlModifier;
+    // Only while this window has the keyboard: the modifiers are those of
+    // the last event it saw, and a Ctrl released over another window is
+    // never seen here.
+    return isActiveWindow() && (QGuiApplication::keyboardModifiers() & Qt::ControlModifier);
 }
 
 void MainWindow::requestSample()

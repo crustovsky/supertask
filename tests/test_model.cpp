@@ -1,8 +1,13 @@
+#include "app/processestab.h"
 #include "app/processmodel.h"
 
 #include <QAbstractItemModelTester>
+#include <QLineEdit>
+#include <QSettings>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
+#include <QTreeView>
 
 #include <random>
 
@@ -54,6 +59,9 @@ QString cell(const QModelIndex& index, int column)
 class TestModel : public QObject {
     Q_OBJECT
 private slots:
+    // The cells are compared as text; the text follows the locale.
+    void initTestCase() { QLocale::setDefault(QLocale::c()); }
+
     void refreshesInPlace()
     {
         ProcessModel model;
@@ -115,6 +123,96 @@ private slots:
         QCOMPARE(model.processCount(), 0);
         QCOMPARE(model.rowCount(), 3);
         QCOMPARE(resets.count(), 0);
+    }
+
+    // What the view does by itself when rows leave and return is not what
+    // a task manager may do: found in review, each with its own repro.
+    void selectionAndExpansionBelongToProcesses()
+    {
+        QTemporaryDir dir;
+        QSettings state(dir.filePath("state.ini"), QSettings::IniFormat);
+        ProcessesTab tab(state);
+        auto* view = tab.findChild<QTreeView*>();
+        const QAbstractItemModel* shown = view->model();
+        const std::function<QModelIndex(int, const QModelIndex&)> at = [&](int pid, const QModelIndex& parent) {
+            for (int r = 0; r < shown->rowCount(parent); ++r) {
+                const QModelIndex index = shown->index(r, 0, parent);
+                if (shown->rowCount(index) == 0 || parent.isValid())
+                    if (index.siblingAtColumn(ProcessModel::Pid).data().toInt() == pid)
+                        return index;
+                const QModelIndex below = at(pid, index);
+                if (below.isValid())
+                    return below;
+            }
+            return QModelIndex();
+        };
+        QAction* endTask = nullptr;
+        for (QAction* action : tab.findChildren<QAction*>())
+            if (action->text() == QLatin1String("End task"))
+                endTask = action;
+        const quint64 mb = 1024 * 1024;
+        auto rows = [&](bool runaway, bool child) {
+            std::vector<core::Row> list = {row(10, Group::Apps, -1, 0, 200 * mb, QStringLiteral("firefox")),
+                                           row(21, Group::Apps, -1, 0, 50 * mb, QStringLiteral("database")),
+                                           row(30, Group::Background, -1, 0, mb), row(40, Group::System, -1, 0, mb)};
+            if (child)
+                list.push_back(row(11, Group::Apps, 0, 0, 2800 * mb, QStringLiteral("tab")));
+            if (runaway)
+                list.push_back(row(20, Group::Apps, -1, 0, 100 * mb, QStringLiteral("runaway")));
+            return snapshot(std::move(list));
+        };
+        tab.setSnapshot(rows(true, true));
+
+        // The selected process exits. The row below must not inherit the
+        // selection: End task pressed again would end it.
+        QVERIFY(tab.select(20));
+        QVERIFY(endTask->isEnabled());
+        tab.setSnapshot(rows(false, true));
+        QVERIFY(!view->currentIndex().isValid());
+        QVERIFY(!view->selectionModel()->hasSelection());
+        QVERIFY(!endTask->isEnabled());
+        // The only child of an app exits: not the app either.
+        QVERIFY(tab.select(11));
+        tab.setSnapshot(rows(false, false));
+        QVERIFY(!view->currentIndex().isValid());
+        // A process that stays keeps the selection through a refresh.
+        QVERIFY(tab.select(21));
+        tab.setSnapshot(rows(true, true));
+        QCOMPARE(view->currentIndex().siblingAtColumn(ProcessModel::Pid).data().toInt(), 21);
+
+        // Expanded, firefox shows its own memory; the filter takes it out
+        // of the view and gives it back.
+        QVERIFY(tab.select(11));
+        QVERIFY(view->isExpanded(at(10, {})));
+        QCOMPARE(cell(at(10, {}), ProcessModel::Memory), QStringLiteral("200.0 MB"));
+        auto* filter = tab.findChild<QLineEdit*>();
+        filter->setText(QStringLiteral("runaway"));
+        QVERIFY(!at(10, {}).isValid());
+        QVERIFY(at(20, {}).isValid());
+        filter->clear();
+        for (int group = 0; group < shown->rowCount(); ++group)
+            QVERIFY2(view->isExpanded(shown->index(group, 0)), qPrintable(shown->index(group, 0).data().toString()));
+        QVERIFY(view->isExpanded(at(10, {})));
+        QVERIFY(at(11, {}).isValid());
+        QCOMPARE(cell(at(10, {}), ProcessModel::Memory), QStringLiteral("200.0 MB"));
+        // Collapsed by hand, it stays collapsed through the same, with its total.
+        view->collapse(at(10, {}));
+        filter->setText(QStringLiteral("runaway"));
+        filter->clear();
+        QVERIFY(!view->isExpanded(at(10, {})));
+        QCOMPARE(cell(at(10, {}), ProcessModel::Memory), QStringLiteral("3000.0 MB"));
+    }
+
+    void commandLinesAreWordsNotMarkup()
+    {
+        ProcessModel model;
+        core::Row hostile = row(10, Group::Background, -1, 0, 1);
+        hostile.process.cmdline = QStringLiteral("grep <img src=\"/tmp/fifo\"> notes.txt");
+        model.setSnapshot(snapshot({hostile, row(11, Group::Background, -1, 0, 1)}));
+        const QString tip = find(model, 10).data(Qt::ToolTipRole).toString();
+        QVERIFY2(!tip.contains(QStringLiteral("<img")), qPrintable(tip));
+        QVERIFY2(tip.contains(QStringLiteral("&lt;img src=&quot;/tmp/fifo&quot;&gt;")), qPrintable(tip));
+        QVERIFY(!find(model, 11).data(Qt::ToolTipRole).isValid()); // no command line, no empty tooltip
     }
 
     void blanksStayBlank()

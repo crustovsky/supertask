@@ -152,6 +152,10 @@ ProcessesTab::ProcessesTab(QSettings& state, QWidget* parent)
 
     connect(m_filter, &QLineEdit::textChanged, this,
             [this](const QString& text) { static_cast<FilterProxy*>(m_proxy)->setNeedle(text.trimmed()); });
+    // A row the filter takes out loses its place in the view's list of
+    // expanded rows without a word. When it comes back, the model still
+    // knows; the view is told again.
+    connect(m_proxy, &QAbstractItemModel::rowsInserted, this, &ProcessesTab::restoreExpansion);
     connect(m_view, &QTreeView::expanded, this,
             [this](const QModelIndex& index) { m_model->setExpanded(m_proxy->mapToSource(index), true); });
     connect(m_view, &QTreeView::collapsed, this,
@@ -189,9 +193,28 @@ void ProcessesTab::saveState(QSettings& state) const
     state.setValue(QStringLiteral("processes/kernelThreads"), m_kernelThreads->isChecked());
 }
 
+void ProcessesTab::restoreExpansion(const QModelIndex& parent, int first, int last)
+{
+    for (int row = first; row <= last; ++row) {
+        const QModelIndex index = m_proxy->index(row, 0, parent);
+        if (!m_model->expanded(m_proxy->mapToSource(index)))
+            continue;
+        m_view->expand(index);
+        restoreExpansion(index, 0, m_proxy->rowCount(index) - 1);
+    }
+}
+
 void ProcessesTab::setSnapshot(const core::SnapshotPtr& snapshot)
 {
+    // When the selected row leaves, the view moves the selection to its
+    // neighbour, and End task pressed once more would end that one. A
+    // selection is of a process, not of a place in the list.
+    const auto selected = m_model->idOf(current());
     m_model->setSnapshot(snapshot);
+    if (selected.first != 0 && m_model->idOf(current()) != selected) {
+        m_view->selectionModel()->clear();
+        m_view->setCurrentIndex({});
+    }
     QStringList parts{QStringLiteral("%1 processes").arg(m_model->processCount())};
     if (snapshot->system.cpu)
         parts << QStringLiteral("CPU %1").arg(format::percent(*snapshot->system.cpu));

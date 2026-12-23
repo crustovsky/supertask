@@ -216,7 +216,16 @@ void ServicesTab::saveState(QSettings& state) const
 
 void ServicesTab::setServices(const std::vector<core::Service>& services)
 {
+    // As in the process tree: when the selected unit leaves the list, the
+    // selection does not slide onto its neighbour.
+    const core::Service* before = current();
+    const std::pair<bool, QString> selected = before ? std::pair(before->user, before->name) : std::pair(false, QString());
     m_model->setServices(services);
+    const core::Service* after = current();
+    if (before && (!after || std::pair(after->user, after->name) != selected)) {
+        m_view->selectionModel()->clear();
+        m_view->setCurrentIndex({});
+    }
     int running = 0, failed = 0;
     for (const core::Service& service : services) {
         running += service.sub == QLatin1String("running");

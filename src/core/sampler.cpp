@@ -90,7 +90,8 @@ void Sampler::countClient(const DrmClient& client, bool accel, double seconds, S
         device = out.drm.insert(out.drm.end(), DrmDevice());
         device->pdev = client.pdev;
         device->accel = accel;
-        device->rates = m_haveClients && seconds > 0;
+        device->rates = m_haveClients && seconds > 0
+            && std::find(m_devices.begin(), m_devices.end(), client.pdev) != m_devices.end();
     }
     device->memory += client.memory;
     memory += client.memory;
@@ -100,7 +101,7 @@ void Sampler::countClient(const DrmClient& client, bool accel, double seconds, S
         for (const auto& [knownName, knownNs] : known.engines)
             if (knownName == name)
                 before = knownNs;
-        const quint64 worked = ns >= before ? ns - before : 0;
+        const quint64 worked = device->rates && ns >= before ? ns - before : 0;
         auto add = [&](auto& list, auto amount) {
             auto at = std::find_if(list.begin(), list.end(), [&](const auto& item) { return item.first == name; });
             if (at == list.end())
@@ -223,6 +224,7 @@ Sample Sampler::sample(qint64 now, const SampleOptions& options)
         m_haveSockets = false;
     m_nodes.clear();
     if (!options.gpu) {
+        m_devices.clear();
         m_clients.clear();
         m_haveClients = false;
     }
@@ -305,6 +307,9 @@ Sample Sampler::sample(qint64 now, const SampleOptions& options)
     if (options.gpu) {
         std::erase_if(m_clients, [this](const auto& item) { return item.second.generation != m_generation; });
         m_haveClients = true;
+        m_devices.clear();
+        for (const DrmDevice& device : out.drm)
+            m_devices.push_back(device.pdev);
     }
     return out;
 }
