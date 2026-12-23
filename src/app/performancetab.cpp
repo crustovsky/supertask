@@ -81,7 +81,7 @@ PerformanceTab::PerformanceTab(core::PerfHistory* history, int refreshMs, QSetti
     m_coreToggle = new QToolButton(this);
     m_coreToggle->setText(QStringLiteral("Logical processors"));
     m_coreToggle->setCheckable(true);
-    m_coreToggle->setChecked(state.value(QStringLiteral("performance/cores"), false).toBool());
+    m_coreToggle->setChecked(state.value(QStringLiteral("performance/cores"), true).toBool());
     m_scale = new QLabel(this);
     m_scale->setAlignment(Qt::AlignRight);
     m_span = new QLabel(QStringLiteral("%1 seconds").arg(core::History::Capacity * refreshMs / 1000), this);
