@@ -11,7 +11,7 @@ graphs, services. It opens before you have let go of the key.
 > If you exit now, that will be the end of it. If you don't, I will look
 > for you, I will find you, and I will `SIGKILL` you.
 
-![Apps with their processes, and what each one uses](docs/screenshots/processes.png)
+![Performance, with a graph per core](docs/screenshots/performance.png)
 
 [Install](#install) · [What it shows](#what-it-shows) ·
 [Admin mode](#admin-mode) · [Config](#config) ·
@@ -56,10 +56,10 @@ filter. Hold Ctrl to pause. End task on an app ends every process in it;
 Force kill, End process tree, Suspend, Resume and Priority are in the
 menu beside it.
 
+![Apps with their processes, and what each one uses](docs/screenshots/processes.png)
+
 **Performance.** CPU (whole or per core), memory, each drive, each
 network interface, each GPU with one graph per engine, and the NPU.
-
-![Performance, with a graph per core](docs/screenshots/performance.png)
 
 **Services.** systemd's services, the system's and yours: start, stop,
 restart, enable, disable. "Go to process" and "Go to service" jump
