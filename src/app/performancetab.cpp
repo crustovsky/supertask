@@ -78,10 +78,22 @@ PerformanceTab::PerformanceTab(core::PerfHistory* history, int refreshMs, QSetti
     m_subtitle = new QLabel(this);
     m_subtitle->setTextFormat(Qt::PlainText);
     m_subtitle->setAlignment(Qt::AlignRight | Qt::AlignBottom);
+    // What the CPU graph shows, as on Windows: chosen from this button on
+    // the line above the graph, or from a right-click on the graph itself.
+    m_graphMenu = new QMenu(this);
+    auto* choice = new QActionGroup(m_graphMenu);
+    for (const bool cores : {false, true}) {
+        QAction* action = m_graphMenu->addAction(cores ? QStringLiteral("Logical processors") : QStringLiteral("Overall utilisation"));
+        action->setCheckable(true);
+        choice->addAction(action);
+        connect(action, &QAction::triggered, this, [this, cores] { setPerCore(cores); });
+    }
     m_coreToggle = new QToolButton(this);
-    m_coreToggle->setText(QStringLiteral("Logical processors"));
-    m_coreToggle->setCheckable(true);
-    m_coreToggle->setChecked(state.value(QStringLiteral("performance/cores"), true).toBool());
+    m_coreToggle->setMenu(m_graphMenu);
+    m_coreToggle->setPopupMode(QToolButton::InstantPopup);
+    m_coreToggle->setAutoRaise(true);
+    m_coreToggle->setToolTip(QStringLiteral("Change what the graph shows. Also on a right-click of the graph."));
+    m_perCore = state.value(QStringLiteral("performance/cores"), true).toBool();
     m_scale = new QLabel(this);
     m_scale->setAlignment(Qt::AlignRight);
     m_span = new QLabel(QStringLiteral("%1 seconds").arg(core::History::Capacity * refreshMs / 1000), this);
@@ -106,7 +118,6 @@ PerformanceTab::PerformanceTab(core::PerfHistory* history, int refreshMs, QSetti
 
     auto* head = new QHBoxLayout;
     head->addWidget(m_title);
-    head->addWidget(m_coreToggle, 0, Qt::AlignBottom);
     head->addWidget(m_subtitle, 1);
     auto* secondHead = new QHBoxLayout;
     secondHead->addWidget(m_secondCaption);
@@ -114,7 +125,10 @@ PerformanceTab::PerformanceTab(core::PerfHistory* history, int refreshMs, QSetti
     auto* detail = new QVBoxLayout;
     detail->setContentsMargins(12, 10, 12, 10);
     detail->addLayout(head);
-    detail->addWidget(m_scale);
+    auto* scaleRow = new QHBoxLayout;
+    scaleRow->addWidget(m_coreToggle);
+    scaleRow->addWidget(m_scale, 1);
+    detail->addLayout(scaleRow);
     detail->addWidget(m_graph, 3);
     detail->addWidget(m_coreBox, 3);
     detail->addWidget(m_span);
@@ -127,21 +141,19 @@ PerformanceTab::PerformanceTab(core::PerfHistory* history, int refreshMs, QSetti
     layout->addWidget(scroll);
     layout->addLayout(detail, 1);
 
-    connect(m_coreToggle, &QToolButton::toggled, this, &PerformanceTab::showDetail);
-    // As on Windows: a right-click on the CPU graph changes what it graphs.
-    m_coreToggle->setToolTip(QStringLiteral("One graph per logical processor. Also on a right-click of the graph."));
     for (QWidget* graph : std::initializer_list<QWidget*>{m_graph, m_coreBox}) {
         graph->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(graph, &QWidget::customContextMenuRequested, this,
                 [this, graph](const QPoint& at) { showGraphMenu(graph->mapToGlobal(at)); });
     }
     refresh();
+    setPerCore(m_perCore);
 }
 
 void PerformanceTab::saveState(QSettings& state) const
 {
     state.setValue(QStringLiteral("performance/device"), m_selected);
-    state.setValue(QStringLiteral("performance/cores"), m_coreToggle->isChecked());
+    state.setValue(QStringLiteral("performance/cores"), m_perCore);
 }
 
 std::vector<PerformanceTab::Device> PerformanceTab::devices() const
@@ -309,19 +321,18 @@ void PerformanceTab::showGrid(const std::vector<std::pair<QString, const core::H
 
 void PerformanceTab::showGraphMenu(const QPoint& globalAt)
 {
-    if (m_shown != QLatin1String("cpu"))
-        return;
-    QMenu menu(this);
-    QMenu* change = menu.addMenu(QStringLiteral("Change graph to"));
-    auto* choice = new QActionGroup(&menu);
-    for (const bool cores : {false, true}) {
-        QAction* action = change->addAction(cores ? QStringLiteral("Logical processors") : QStringLiteral("Overall utilisation"));
-        action->setCheckable(true);
-        action->setChecked(m_coreToggle->isChecked() == cores);
-        choice->addAction(action);
-        connect(action, &QAction::triggered, m_coreToggle, [this, cores] { m_coreToggle->setChecked(cores); });
-    }
-    menu.exec(globalAt);
+    if (m_shown == QLatin1String("cpu"))
+        m_graphMenu->exec(globalAt);
+}
+
+void PerformanceTab::setPerCore(bool perCore)
+{
+    m_perCore = perCore;
+    const QList<QAction*> choices = m_graphMenu->actions();
+    choices.at(0)->setChecked(!perCore);
+    choices.at(1)->setChecked(perCore);
+    m_coreToggle->setText(choices.at(perCore ? 1 : 0)->text());
+    showDetail();
 }
 
 void PerformanceTab::showGpu(const QString& name)
@@ -409,7 +420,7 @@ void PerformanceTab::showDetail()
     const QString name = m_shown.section(QLatin1Char(':'), 1, -1); // a PCI address has colons of its own
     m_coreToggle->setVisible(cpu);
     std::vector<std::pair<QString, const core::History*>> cores;
-    if (cpu && m_coreToggle->isChecked())
+    if (cpu && m_perCore)
         for (size_t i = 0; i < m_history->cores.size(); ++i)
             cores.emplace_back(QStringLiteral("CPU %1").arg(i), &m_history->cores[i]);
     m_graph->setVisible(cores.empty());
@@ -425,8 +436,7 @@ void PerformanceTab::showDetail()
         const core::CpuState& c = now.cpu;
         m_title->setText(QStringLiteral("CPU"));
         m_subtitle->setText(c.model);
-        m_scale->setText(m_coreToggle->isChecked() ? QStringLiteral("% utilisation, per core")
-                                                   : QStringLiteral("% utilisation  100%"));
+        m_scale->setText(QStringLiteral("% utilisation  100%"));
         m_graph->setSeries(&m_history->cpu);
         m_stats->setText(stats({
             {QStringLiteral("Utilisation"), orBlank(c.usage, format::percent)},

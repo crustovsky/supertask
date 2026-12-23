@@ -14,6 +14,7 @@ class Graph;
 class QAbstractButton;
 class QGridLayout;
 class QLabel;
+class QMenu;
 class QSettings;
 class QToolButton;
 class QVBoxLayout;
@@ -51,6 +52,7 @@ private:
     // cores of the CPU, the engines of a GPU.
     void showGrid(const std::vector<std::pair<QString, const core::History*>>& graphs, bool captions);
     void showGraphMenu(const QPoint& globalAt);
+    void setPerCore(bool perCore);
     void showGpu(const QString& name);
     void showNpu(const QString& name);
     static QString stats(const QList<QPair<QString, QString>>& pairs);
@@ -72,6 +74,8 @@ private:
     QWidget* m_coreBox;
     QGridLayout* m_coreGrid;
     std::vector<Graph*> m_coreGraphs;
-    QToolButton* m_coreToggle;
+    QToolButton* m_coreToggle; // names the choice and opens m_graphMenu
+    QMenu* m_graphMenu;
+    bool m_perCore = true;
     QLabel* m_stats;
 };
