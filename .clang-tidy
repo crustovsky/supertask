@@ -1,0 +1,31 @@
+# The checks tools/tidy.sh runs and CI holds the tree to, less those that
+# argue with how this code is written on purpose. Each one off says why.
+# A finding is fixed, or marked NOLINT(check) on its line with the reason.
+Checks: >
+  -*,
+  bugprone-*,
+  cert-*,
+  performance-*,
+  clang-analyzer-*,
+  -performance-enum-size,
+  -bugprone-easily-swappable-parameters,
+  -cert-err58-cpp,
+  -bugprone-throwing-static-initialization,
+  -bugprone-signed-bitwise,
+  -bugprone-narrowing-conversions,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-branch-clone,
+  -cert-err33-c
+# performance-enum-size: an enum's size is nobody's bottleneck here.
+# easily-swappable-parameters: Qt's signatures are what they are.
+# err58, throwing-static-initialization: static QStrings are the Qt
+#   idiom; they do not throw.
+# signed-bitwise: Qt's flags and netlink's are ints.
+# narrowing-conversions: Qt's own interfaces take int where sizes are
+#   qsizetype; a cast at each call would hide the few that matter.
+# implicit-widening-of-multiplication-result: products of small
+#   constants (64 * 1024).
+# branch-clone: tables written out case by case are easier to read.
+# err33: what fprintf to stderr returns.
+WarningsAsErrors: '*'
+HeaderFilterRegex: '/src/(core|app|helper)/'

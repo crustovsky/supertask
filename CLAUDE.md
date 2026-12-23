@@ -4,18 +4,14 @@ Task manager for Linux with the workflow of the Windows one: apps with their
 processes nested under them, performance graphs, services. Opens instantly.
 Sibling of superfar (github.com/crustovsky/superfar): same stack, same habits.
 
-## First task, before any code
+## Target machine
 
-Ask the user to run this and paste the output. The GPU and NPU work depends on
-it. Record the hardware under "Target machine", then start milestone 1.
+Arch, Hyprland managed by uwsm, 20 CPUs.
 
-```bash
-lspci -k | grep -EA3 'VGA|3D|Display|accelerators'; ls /dev/accel 2>/dev/null
-```
-
-### Target machine
-
-Arch, Hyprland managed by uwsm. GPU and NPU: not known yet.
+- GPU: AMD Radeon 880M/890M (Strix Point), integrated, driver `amdgpu`,
+  `card1`. No Nvidia: the NVML path cannot be tested here
+- NPU: AMD XDNA, PCI `1022:17f0`, driver `amdxdna`, `/dev/accel/accel0`.
+  `lspci` lists it as a signal processing controller, not an accelerator
 
 ## Philosophy
 
@@ -30,13 +26,16 @@ justify its complexity cost. When two goals conflict, this order decides:
 ## Stack
 
 - C++23, CMake + Ninja, warnings as errors with `-DSUPERTASK_WERROR=ON` (dev, CI)
-- Qt 6 Widgets: Core, Gui, Widgets, DBus, Network (local socket only), Test
+- Qt 6.10 Widgets: Core, Gui, Widgets, DBus, Test. A library linked is a library
+  loaded before the first frame; DBus is free because the Wayland platform
+  plugin loads it anyway
+- Local sockets (Hyprland, single instance) are plain `AF_UNIX`, not QtNetwork
 - Kernel data straight from `/proc`, `/sys` and netlink
 - NVML through `dlopen`, only on Nvidia and only when GPU data is first needed
+  (not written yet: see Open)
 
 Why Widgets and not Qt Quick: a prototype with the same 440-row tree, Qt 6.4
-under Xvfb with software GL. Compare the ratio, not the
-absolute numbers.
+under Xvfb with software GL. Compare the ratio, not the absolute numbers.
 
 | to first frame            | time   | anonymous memory |
 |---------------------------|--------|------------------|
@@ -60,7 +59,17 @@ Anything new needs a one-line justification in the commit that adds it.
 5. App names and icons arrive after the process rows.
 6. The first sample has no rates. Show rows at once with blank CPU cells and
    take the second sample about 250 ms later.
-7. Single instance: a second launch raises the open window.
+7. Single instance: a second launch raises the open window. A Wayland client
+   cannot raise itself, so the second launch asks Hyprland to focus the first:
+   as Lua (`hl.dsp.focus`) for Hyprland with a Lua config, then in the older
+   wording.
+
+## Window
+
+Pages (Processes, Performance, Services) are chosen from a narrow rail on the
+left: icons only, the name in a tooltip, as in the Windows task manager. The
+icons are drawn in code in the text colour, so they follow the theme and need
+no icon theme. "Tab" below means such a page.
 
 ## Processes tab
 
@@ -76,12 +85,15 @@ Linux tools list too few. As on Windows, an app is something with a window:
    each window. A process that owns a window is an app. A process belongs to
    its nearest ancestor that is one, so a GUI app started from a terminal is
    its own app, not part of the terminal.
-2. **systemd units.** Processes left over in an `app-*.scope` or `app-*.service`
-   unit belong to that unit's app. `uwsm app` makes one per launch. This also
-   covers tray apps and children reparented to systemd.
-3. **Everything else** is Background (yours) or System (other users).
+2. **systemd units.** A process with no such ancestor, in the same `app.slice`
+   unit as an app, belongs to that app: children reparented to systemd. A unit
+   decides membership, not what is an app: `uwsm app` also starts daemons
+   (sunsetr, D-Bus services) in `app-*` units, and they have no window.
+3. **Everything else** is Background (yours) or System (other users), nested
+   by parent PID except under a systemd manager.
 
-Desktop files only supply name and icon. Without Hyprland, step 1 is skipped.
+Desktop files only supply name and icon. Without Hyprland there is no window
+list, and XDG app units (`app-*.scope`, `app-*.service`) are the apps.
 
 ### Tree
 
@@ -117,8 +129,9 @@ Split button, also on the right-click menu:
 - Dropdown: **Force kill** (SIGKILL), **End process tree**, **Suspend**,
   **Resume**, **Priority**
 - If End task has not worked after 5 s, an in-window bar offers Force kill
-- Signals go through a pidfd after checking the start time, so a reused PID is
-  never hit
+- Signals: open a pidfd, then check the start time, then signal through the
+  pidfd. In that order, so a reused PID is never hit
+- Priority needs root to raise, so it arrives with admin mode
 - PID 1, the compositor and the user's systemd need an extra confirmation
 
 ## Performance tab
@@ -139,15 +152,24 @@ Temperatures come from hwmon (NVML for Nvidia).
 - AMD and Intel: per-engine time from `drm-*` keys in `/proc/<pid>/fdinfo`,
   counted once per `drm-client-id`. Without admin mode only the user's own
   processes are readable
+- A process's GPU figure is its busiest engine. The device's is its busiest
+  engine too, or the driver's own figure when that is higher: amdgpu's
+  `gpu_busy_percent` is the 3D engine alone and misses video work
 - Nvidia: NVML gives overall, encode and decode, not 3D apart from compute
-- **Never wake a sleeping GPU.** Check `power/runtime_status` before NVML or
-  hwmon. If suspended, show "Sleeping" and read nothing else
+- **Never wake a sleeping GPU.** Check `power/runtime_status` before NVML,
+  hwmon or the fdinfo of its clients. If suspended, show "Sleeping" and read
+  nothing else
+- NPU: amdxdna reports memory per client and no working time, so the NPU
+  column and graph show memory. Its fdinfo is read while it sleeps: measured,
+  that does not wake it
 
 ## Services tab
 
 systemd over D-Bus, system and user units: name, description, state, enabled,
 main PID, memory. Start, stop, restart, enable, disable. "Go to process" and
-"Go to service" link this tab and the tree. System units use polkit.
+"Go to service" link this tab and the tree. System units use polkit: systemd
+asks it itself when the call allows a prompt, so unit actions never go through
+the helper. The list is read only while the tab shows.
 
 ## Admin mode
 
@@ -155,10 +177,15 @@ A button, off at every start. The GUI never runs as root.
 
 - It starts `/usr/lib/supertask/supertask-helper` through `pkexec`: one password
   prompt, from the system's polkit agent
+- The password is asked each time the mode is turned on (`auth_admin`, not
+  `auth_admin_keep`): off at every start means nothing is remembered
 - The helper runs the same collector as root and talks over stdin and stdout.
   It exits when the pipe closes
-- It takes a fixed list of requests: sample, signal, set priority, unit action.
-  It validates every field and never runs a command or opens a path it is sent
+- It takes a fixed list of requests: sample, signal, set priority.
+  It validates every field and never runs a command or opens a path it is sent.
+  Anything else makes it exit; it does not guess
+- `SUPERTASK_HELPER=<path>` runs a helper as the user, without `pkexec`: for
+  tests only
 - It adds disk, network, GPU and path details for all processes, and actions on
   them
 - Turning it on keeps the tab, selection and scroll position. The window shows
@@ -174,6 +201,7 @@ the app saves itself: window size, columns, sort, last tab, toggles.
 - `[general]` `refresh=1000` (ms)
 - `[theme]` `name=catppuccin-mocha` (default) or `system` (platform theme)
 - `[colors]` overrides single colours of the theme
+- Comments in the ini start with `;`. QSettings reads a `#` line as a key
 
 A theme is a small table of named colours applied as a QPalette plus graph
 colours. No colour literals outside that table.
@@ -184,7 +212,10 @@ colours. No colour literals outside that table.
 src/core/      QtCore only: collectors, snapshot, app grouping, history
 src/app/       Widgets: window, process tree, graphs, services
 src/helper/    root helper: core plus the request loop
-tests/         QtTest, with fixtures/ holding saved /proc and /sys trees
+tests/         QtTest, with fixtures/ holding made-up /proc and /sys trees
+data/          desktop entry, polkit policy, icon (the SVG is the source)
+packaging/     the PKGBUILD
+tools/         bench, smoke runs, fixtures, tidy, package and release scripts
 ```
 
 - Collectors turn text or bytes into plain structs and take their root path as
@@ -194,8 +225,24 @@ tests/         QtTest, with fixtures/ holding saved /proc and /sys trees
 - Only what is visible is collected: per-process network, GPU and disk are read
   only while their column is shown or a graph needs them
 - When the window is hidden or suspended, sampling stops
-- One toplevel window. Confirmations and errors are in-window bars
+- One toplevel window. Confirmations and errors are in-window bars: the
+  window's own above every tab, each tab's for its own matters
 - Files stay under about 600 lines
+
+Rules the first review left behind, each from a defect:
+
+- A selection is of a process (PID and start time) or a unit, not of a row.
+  When a refresh takes it away, nothing is selected: the view would hand the
+  selection, and an armed End task, to the neighbour
+- Words that come from a process, a unit or a device are plain text. Tooltips
+  are escaped and labels set to `Qt::PlainText`: Qt renders anything that looks
+  like markup, and a command line may hold an `<img>` of a FIFO
+- Graphs hold pointers into the history. Only the tab that owns the graphs
+  prunes it, after letting go of them
+- A counter first seen is recorded, not counted: a socket, a DRM client, a GPU
+  that just woke. Its total since it opened is not this interval's work
+- The view forgets expanded rows that a filter removes; the model keeps the
+  flag and the tab tells the view again when they return
 
 ## Performance budget
 
@@ -210,18 +257,22 @@ Release build, warm cache, about 400 processes, on the target machine:
 | own CPU while hidden                | 0            |
 | anonymous memory after 10 minutes   | < 25 MB      |
 
-These are targets, not measurements. `tools/bench.sh` measures them. A
-milestone is not done while it misses a gate.
+`tools/bench.sh` measures them (`--offscreen` needs no display, `--seconds
+600` for the memory gate). A change is not done while it misses a gate.
 
-## Milestones
+## Open
 
-1. **Processes:** window, tree, app grouping, filter, sorting, CPU, memory and
-   disk columns, End task button, theme, config, bench
-2. **Performance:** CPU, memory, disk, network graphs, temperatures
-3. **Admin mode:** helper, polkit policy, PKGBUILD that installs both
-4. **Services**
-5. **Per-process network**
-6. **GPU and NPU:** for the hardware recorded above
+Version 0.1 has the six milestones this file began with: processes,
+performance, admin mode, services, per-process network, GPU and NPU.
+
+- NVML for Nvidia: needs a machine with the card
+- Intel `xe`: it prints engine cycles, not nanoseconds, and is not read
+- NPU usage: amdxdna prints none per client. `gpu_metrics` on the GPU device
+  carries an NPU busy figure (amdgpu_top reads it); its layout must be taken
+  from the kernel source, not from memory
+- UDP per process: eBPF, in admin mode only
+- Never run by hand so far: `pkexec` with a password, a system unit action
+  through polkit, a session without Hyprland
 
 ## Non-goals
 
@@ -233,10 +284,33 @@ files so that stays possible.
 
 - Errors are returned, not thrown. A process that vanishes mid-read is normal,
   not an error
-- Every parser has a fixture test, including malformed and truncated input
+- Every parser has a fixture test, including malformed and truncated input.
+  Fixtures are made up (`tools/mkfixtures.sh`), never saved from a real
+  machine: a real `/proc` carries its owner's command lines
 - Check numbers against a known tool (`top`, `free`, `ss`, `nvidia-smi`) and
   note the comparison in the commit
 - What was not tested on real hardware is said so in the commit
 - Commit messages carry the rationale. This file holds rules, not history; keep
   it under 350 lines
 - No em dashes in code, comments, docs or commits
+
+## Development aids
+
+Environment variables, none of them for users:
+
+- `SUPERTASK_BENCH=1` prints timings; `SUPERTASK_BENCH_EXIT` quits after the
+  second sample
+- `SUPERTASK_GRAB=file.png` saves the window and quits, after
+  `SUPERTASK_GRAB_AFTER=n` samples; `SUPERTASK_TAB=performance|services` opens
+  that tab. With `QT_QPA_PLATFORM=offscreen` this is how screenshots are made
+- `SUPERTASK_SOCKET=path` runs beside the real instance
+- `SUPERTASK_HELPER=path` runs a helper as the user, without `pkexec`
+
+## CI and releases
+
+As in superfar. CI builds on Arch with warnings as errors and runs the
+tests and `tools/smoke.sh`, the same again under ASan and UBSan,
+`tools/tidy.sh` (a finding is fixed, or marked NOLINT with its reason), and
+the package. A release goes through `tools/release.sh`: version bump by pull
+request, tag on main, then the tarball's checksum into the PKGBUILD.
+`tools/mkpkg.sh` builds the pacman package from the checkout.

@@ -1,0 +1,55 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build and attach the assets for"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  assets:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Install build dependencies
+        run: |
+          pacman -Syu --noconfirm base-devel git github-cli cmake ninja pkgconf qt6-base ttf-dejavu hicolor-icon-theme
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0  # main too, to see that the tag is on it
+      - name: Check that the tag is on main
+        # The rules forbid moving and deleting tags, not making them: a tag
+        # on a branch nobody reviewed must not become a release.
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git merge-base --is-ancestor HEAD origin/main \
+            || { echo "$TAG is not on main: a release is tagged by tools/release.sh --tag" >&2; exit 1; }
+      - name: Check the tag against CMakeLists.txt
+        run: |
+          ver=$(sed -n 's/^project(supertask VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          [ "v$ver" = "$TAG" ] || { echo "CMakeLists.txt says $ver, tag is $TAG: run tools/release.sh" >&2; exit 1; }
+          sed -i "s/^pkgver=.*/pkgver=$ver/; s/^pkgrel=.*/pkgrel=1/" packaging/aur/PKGBUILD
+      # makepkg refuses to run as root; the package is built from this
+      # checkout, not from a release tarball, so it works while private.
+      # SHA256SUMS names both, for whoever downloads them to check.
+      - name: Build the pacman package, the tarball and their checksums
+        run: |
+          useradd -m builder
+          chown -R builder .
+          su builder -c "git config --global safe.directory '*' && tools/mkpkg.sh && tools/mktarball.sh && tools/checksums.sh"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$TAG" --generate-notes || true
+          gh release upload "$TAG" packaging/aur/supertask-*.pkg.tar.zst dist/supertask-*.tar.gz dist/SHA256SUMS --clobber
