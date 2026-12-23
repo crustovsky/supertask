@@ -3,6 +3,12 @@ target_link_libraries(test_core PRIVATE supertask_core Qt6::Test)
 target_compile_definitions(test_core PRIVATE FIXTURES="${CMAKE_SOURCE_DIR}/tests/fixtures")
 add_test(NAME core COMMAND test_core)
 
+# The machine's collectors: system, sockets, GPU and NPU.
+qt_add_executable(test_devices test_devices.cpp)
+target_link_libraries(test_devices PRIVATE supertask_core Qt6::Test)
+target_compile_definitions(test_devices PRIVATE FIXTURES="${CMAKE_SOURCE_DIR}/tests/fixtures")
+add_test(NAME devices COMMAND test_devices)
+
 # The tree model under a sequence of snapshots, checked by Qt's model tester.
 qt_add_executable(test_model test_model.cpp)
 target_link_libraries(test_model PRIVATE supertask_app Qt6::Test)
