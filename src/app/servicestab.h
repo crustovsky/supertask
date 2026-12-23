@@ -11,6 +11,7 @@ class MessageBar;
 class QAction;
 class QLabel;
 class QLineEdit;
+class QMenu;
 class QSettings;
 class QSortFilterProxyModel;
 class QTreeView;
@@ -55,12 +56,14 @@ private:
     const core::Service* current() const;
     void updateActions();
     void showMenu(const QPoint& at);
+    void summarise();
 
     ServiceModel* m_model;
     QSortFilterProxyModel* m_proxy;
     QTreeView* m_view;
     QLineEdit* m_filter;
     QLabel* m_summary;
+    QMenu* m_kinds[3] = {}; // State, Enabled, Scope: a checkable action per kind
     MessageBar* m_bar;
     QAction* m_start;
     QAction* m_stop;

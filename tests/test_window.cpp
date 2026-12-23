@@ -311,6 +311,30 @@ private slots:
         QVERIFY(!tab.select(QStringLiteral("nothing.service"), false));
         QCOMPARE(model->index(model->rowOf(QStringLiteral("new.service"), false), ServiceModel::State).data().toString(),
                  QStringLiteral("failed (failed)"));
+
+        // Kinds are hidden by unticking them, the choice is kept, and a
+        // service asked for by name is shown whatever the choice.
+        QCOMPARE(view->model()->rowCount(), 3);
+        action("Dead")->setChecked(false);
+        QCOMPARE(view->model()->rowCount(), 1); // the failed one
+        QVERIFY(!view->currentIndex().isValid()); // cups was selected, and is hidden
+        QVERIFY(!action("Enable")->isEnabled());
+        QCOMPARE(tab.findChild<QLabel*>(QStringLiteral("summary"))->text(), QStringLiteral("3 services  ·  1 listed  ·  0 running  ·  1 failed"));
+        tab.saveState(state);
+        {
+            ServicesTab again(state);
+            again.setServices({service("a.service", "inactive", "dead", "disabled", false, 0),
+                               service("b.service", "active", "running", "enabled", true, 5)});
+            QCOMPARE(again.findChild<QTreeView*>()->model()->rowCount(), 1);
+        }
+        action("Dead")->setChecked(true);
+        action("User")->setChecked(false);
+        action("Disabled")->setChecked(false);
+        QCOMPARE(view->model()->rowCount(), 1); // new.service: system, enabled
+        QVERIFY(tab.select(QStringLiteral("sshd.service"), true));
+        QCOMPARE(view->model()->rowCount(), 3);
+        QVERIFY(action("User")->isChecked());
+
         tab.setServices({});
         QCOMPARE(model->rowCount(), 0);
         QCOMPARE(resets.count(), 0);
