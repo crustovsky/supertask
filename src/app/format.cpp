@@ -81,6 +81,7 @@ QString state(char code)
     case 't': return QStringLiteral("Traced");
     case 'Z': return QStringLiteral("Zombie");
     case 'X': return QStringLiteral("Dead");
+    default: break;
     }
     return QString(QLatin1Char(code));
 }

@@ -117,6 +117,7 @@ QVariant ServiceModel::data(const QModelIndex& index, int role) const
     case Scope: return s.user ? QStringLiteral("User") : QStringLiteral("System");
     case Pid: return s.mainPid ? QVariant(s.mainPid) : QVariant();
     case Memory: return s.memory ? QVariant(format::megabytes(*s.memory)) : QVariant();
+    default: break;
     }
     return {};
 }

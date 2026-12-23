@@ -1,5 +1,7 @@
 #include "sampler.h"
 
+#include "fields.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -230,7 +232,9 @@ Sample Sampler::sample(qint64 now, const SampleOptions& options)
     while (const dirent* entry = readdir(dir)) {
         if (entry->d_name[0] < '1' || entry->d_name[0] > '9')
             continue;
-        const int pid = std::atoi(entry->d_name);
+        int pid = 0;
+        if (!fields::number(QByteArrayView(entry->d_name), pid))
+            continue;
         std::snprintf(path, sizeof path, "%d/stat", pid);
         const std::optional<StatLine> stat = parseStat(read(rootFd, path));
         if (!stat)

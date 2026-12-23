@@ -15,7 +15,7 @@ namespace {
 QByteArray socketPath()
 {
     // SUPERTASK_SOCKET lets the bench and the tests run beside a real one.
-    const QByteArray chosen = qgetenv("SUPERTASK_SOCKET");
+    QByteArray chosen = qgetenv("SUPERTASK_SOCKET");
     if (!chosen.isEmpty())
         return chosen;
     const QByteArray runtime = qgetenv("XDG_RUNTIME_DIR");

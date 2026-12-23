@@ -217,6 +217,7 @@ bool ProcessModel::before(const Node* a, const Node* b) const
         case Status: return order(pa.state, pb.state);
         case Priority: return order(pa.nice, pb.nice);
         case CommandLine: return QString::compare(pa.cmdline, pb.cmdline);
+        default: break;
         }
         const QString& na = a->data.appName.isEmpty() ? pa.name : a->data.appName;
         const QString& nb = b->data.appName.isEmpty() ? pb.name : b->data.appName;
@@ -326,6 +327,7 @@ QVariant ProcessModel::data(const QModelIndex& index, int role) const
     // can pass what any one engine can do.
     case Gpu: return total.hasGpu ? QVariant(format::percent(std::min(100.0, total.gpu))) : QVariant();
     case Npu: return total.hasNpu ? QVariant(format::megabytes(total.npu)) : QVariant();
+    default: break;
     }
     if (node->group >= 0)
         return {};
@@ -335,6 +337,7 @@ QVariant ProcessModel::data(const QModelIndex& index, int role) const
     case Status: return format::state(p.state);
     case Priority: return p.nice;
     case CommandLine: return p.cmdline;
+    default: break;
     }
     return {};
 }
@@ -365,6 +368,7 @@ QVariant ProcessModel::headerData(int section, Qt::Orientation orientation, int 
             return QStringLiteral("Memory held on the NPU. The driver counts no working time per process, so "
                                   "there is no percentage to show.");
         case Priority: return QStringLiteral("Nice value: -20 is the highest priority, 19 the lowest.");
+        default: break;
         }
         return {};
     }
@@ -383,6 +387,7 @@ QVariant ProcessModel::headerData(int section, Qt::Orientation orientation, int 
     case Status: return QStringLiteral("Status");
     case Priority: return QStringLiteral("Priority");
     case CommandLine: return QStringLiteral("Command line");
+    default: break;
     }
     return {};
 }

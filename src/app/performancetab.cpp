@@ -313,13 +313,18 @@ void PerformanceTab::showGpu(const QString& name)
         auto of = [](const std::optional<quint64>& used, const std::optional<quint64>& total) {
             return used && total ? QStringLiteral("%1 of %2").arg(format::bytes(*used), format::bytes(*total)) : QString();
         };
+        QString watts, clock;
+        if (const std::optional<double> power = g.watts)
+            watts = QStringLiteral("%1 W").arg(*power, 0, 'f', 1);
+        if (const std::optional<double> mhz = g.mhz)
+            clock = QStringLiteral("%1 MHz").arg(std::lround(*mhz));
         m_scale->setText(QStringLiteral("% utilisation, and below it each engine  100%"));
         m_stats->setText(stats({{QStringLiteral("Utilisation"), orBlank(g.busy, format::percent)},
                                 {QStringLiteral("Dedicated memory"), of(g.vramUsed, g.vramTotal)},
                                 {QStringLiteral("Shared memory"), of(g.sharedUsed, g.sharedTotal)},
                                 {QStringLiteral("Temperature"), degrees(g.temperature)},
-                                {QStringLiteral("Power"), g.watts ? QStringLiteral("%1 W").arg(*g.watts, 0, 'f', 1) : QString()},
-                                {QStringLiteral("Clock"), g.mhz ? QStringLiteral("%1 MHz").arg(std::lround(*g.mhz)) : QString()},
+                                {QStringLiteral("Power"), watts},
+                                {QStringLiteral("Clock"), clock},
                                 {QStringLiteral("Driver"), g.driver}}));
     }
 }
@@ -346,9 +351,12 @@ void PerformanceTab::showNpu(const QString& name)
         }
         m_scale->setText(usage ? QStringLiteral("% utilisation  100%")
                                : QStringLiteral("Memory held by its clients  %1").arg(format::bytes(quint64(m_graph->top()))));
+        QString held;
+        if (const std::optional<quint64> memory = n.memory)
+            held = format::bytes(*memory);
         m_stats->setText(stats({{QStringLiteral("State"), n.sleeping ? QStringLiteral("Sleeping") : QStringLiteral("Active")},
                                 {QStringLiteral("Utilisation"), orBlank(n.usage, format::percent)},
-                                {QStringLiteral("Memory in use"), n.memory ? format::bytes(*n.memory) : QString()}}));
+                                {QStringLiteral("Memory in use"), held}}));
     }
 }
 

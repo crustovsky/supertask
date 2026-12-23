@@ -139,4 +139,4 @@ void ServiceBus::act(bool user, const QString& unit, const QString& verb)
         }
         emit acted(QString());
     });
-}
+} // NOLINT(clang-analyzer-cplusplus.NewDeleteLeaks): the watcher is a child of this and deletes itself when done

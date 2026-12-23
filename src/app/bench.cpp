@@ -25,7 +25,7 @@ void init()
     const char* env = std::getenv("SUPERTASK_BENCH");
     active = env && *env && *env != '0';
     const char* t0 = std::getenv("SUPERTASK_BENCH_T0");
-    start = t0 && *t0 ? std::atoll(t0) : now();
+    start = t0 && *t0 ? std::strtoll(t0, nullptr, 10) : now();
 }
 
 bool enabled()
