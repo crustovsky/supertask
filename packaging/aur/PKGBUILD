@@ -16,7 +16,7 @@ optdepends=('polkit: admin mode, and actions on system services'
             'hwdata: the model name of the GPU')
 options=('!debug')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('361a62a9a14e4f375e9716568eb25682fecd995938907a0153dd9eccafb97f3c')
 
 build() {
   cmake -S "$pkgname-$pkgver" -B build -G Ninja \
