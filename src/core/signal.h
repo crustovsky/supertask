@@ -19,6 +19,12 @@ enum class SignalResult {
 // order: the pidfd pins the process, so what was checked is what is hit.
 SignalResult sendSignal(const QByteArray& procRoot, int pid, quint64 startTime, int signal);
 
+// The same care for a nice value. setpriority takes a PID, not a pidfd, so
+// the pidfd is asked once more afterwards: a process still alive then was
+// alive throughout, and its PID was never anyone else's. If it exited in
+// between, that is reported; the kernel offers no way to rule it out.
+SignalResult setNice(const QByteArray& procRoot, int pid, quint64 startTime, int nice);
+
 QString describe(SignalResult result);
 
 } // namespace core

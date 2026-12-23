@@ -11,5 +11,6 @@ qt_add_library(supertask_core STATIC
   desktop.cpp
   snapshot.cpp
   signal.cpp
+  wire.cpp
 )
 target_link_libraries(supertask_core PUBLIC Qt6::Core)

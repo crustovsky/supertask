@@ -8,6 +8,7 @@
 #include "core/history.h"
 #include "core/system.h"
 #include "core/systemdunit.h"
+#include "core/wire.h"
 
 #include <QProcess>
 #include <QTemporaryDir>
@@ -494,6 +495,123 @@ private slots:
         QVERIFY(named.rows[1].guarded);
         QVERIFY(named.rows[2].guarded);
         QVERIFY(!named.rows[3].guarded);
+    }
+
+    void wireCarriesRequestsAndRefusesTheRest()
+    {
+        HelperRequest sample;
+        sample.options.kernelThreads = true;
+        sample.options.disk = false;
+        const auto sampleBack = decodeRequest(encode(sample));
+        QVERIFY(sampleBack);
+        QCOMPARE(sampleBack->kind, HelperRequest::Sample);
+        QVERIFY(sampleBack->options.kernelThreads);
+        QVERIFY(!sampleBack->options.disk);
+
+        HelperRequest kill;
+        kill.kind = HelperRequest::Signal;
+        kill.pid = 4242;
+        kill.startTime = 123456789012ull;
+        kill.value = SIGKILL;
+        const auto killBack = decodeRequest(encode(kill));
+        QVERIFY(killBack);
+        QCOMPARE(killBack->pid, 4242);
+        QCOMPARE(killBack->startTime, 123456789012ull);
+        QCOMPARE(killBack->value, int(SIGKILL));
+
+        // Every field is checked: no other signal, no PID that means a
+        // group or everyone, no nice value out of range, no unknown kind.
+        auto refused = [](HelperRequest request) { return !decodeRequest(encode(request)); };
+        HelperRequest bad = kill;
+        bad.value = SIGHUP;
+        QVERIFY(refused(bad));
+        bad.value = 0;
+        QVERIFY(refused(bad));
+        bad = kill;
+        bad.pid = 0;
+        QVERIFY(refused(bad));
+        bad.pid = -1;
+        QVERIFY(refused(bad));
+        bad = kill;
+        bad.kind = HelperRequest::Nice;
+        bad.value = 20;
+        QVERIFY(refused(bad));
+        bad.value = -21;
+        QVERIFY(refused(bad));
+        bad.value = -20;
+        QVERIFY(!refused(bad));
+        bad.kind = HelperRequest::Kind(9);
+        QVERIFY(refused(bad));
+
+        const QByteArray good = encode(kill);
+        QVERIFY(!decodeRequest(good + '\0'));     // a byte too many
+        QVERIFY(!decodeRequest(good.chopped(1)));  // a byte too few
+        QVERIFY(!decodeRequest(QByteArray()));
+        QVERIFY(!decodeRequest(QByteArray(200, '\1')));
+        for (int byte = 0; byte < 256; ++byte)    // no single byte is a request
+            QVERIFY(!decodeRequest(QByteArray(1, char(byte))));
+
+        Sampler sampler(FIXTURES "/proc-a");
+        sampler.sample(1'000'000'000, {});
+        sampler.setRoot(FIXTURES "/proc-b");
+        const Sample original = sampler.sample(3'000'000'000, {});
+        const QByteArray wire = encode(original);
+        const auto back = decodeSample(wire);
+        QVERIFY(back);
+        QCOMPARE(back->processes.size(), original.processes.size());
+        QCOMPARE(*back->system.cpu, 30.0);
+        QCOMPARE(back->system.memory->available, original.system.memory->available);
+        const Process* kitty = find(*back, 200);
+        QCOMPARE(*kitty->cpu, 10.0);
+        QCOMPARE(*kitty->disk, 1'000'000.0);
+        QCOMPARE(kitty->cmdline, QStringLiteral("/usr/bin/kitty --single-instance"));
+        QCOMPARE(kitty->cgroup, find(original, 200)->cgroup);
+        QVERIFY(!find(*back, 1)->disk); // a blank crosses the wire as a blank
+        // Cut anywhere, it is not a sample; nor is a count nothing backs.
+        for (qsizetype length = 0; length < wire.size(); length += 7)
+            QVERIFY(!decodeSample(wire.first(length)));
+        QVERIFY(!decodeSample(wire + 'x'));
+        QVERIFY(!decodeSample(QByteArray::fromHex("0000ffffffff")));
+
+        QCOMPARE(*decodeResult(encode(SignalResult::Denied)), SignalResult::Denied);
+        QVERIFY(!decodeResult(QByteArray(1, 77)));
+        QVERIFY(!decodeResult(QByteArray()));
+
+        QByteArray stream = frame("one") + frame("") + frame("three").first(6);
+        QByteArray payload;
+        QCOMPARE(takeFrame(stream, payload, 64), Frame::Ready);
+        QCOMPARE(payload, QByteArray("one"));
+        QCOMPARE(takeFrame(stream, payload, 64), Frame::Ready);
+        QCOMPARE(payload, QByteArray());
+        QCOMPARE(takeFrame(stream, payload, 64), Frame::Incomplete);
+        stream += "ree";
+        QCOMPARE(takeFrame(stream, payload, 64), Frame::Ready);
+        QCOMPARE(payload, QByteArray("three"));
+        QVERIFY(stream.isEmpty());
+        stream = QByteArray::fromHex("7fffffff");
+        QCOMPARE(takeFrame(stream, payload, 64), Frame::TooLarge);
+    }
+
+    void niceIsSetOnTheProcessMeant()
+    {
+        QProcess child;
+        child.start(QStringLiteral("sleep"), {QStringLiteral("60")});
+        QVERIFY(child.waitForStarted());
+        const int pid = int(child.processId());
+        auto stat = [pid] {
+            QFile file(QStringLiteral("/proc/%1/stat").arg(pid));
+            return file.open(QIODevice::ReadOnly) ? parseStat(file.readAll()) : std::nullopt;
+        };
+        const quint64 start = stat()->startTime;
+        QCOMPARE(setNice("/proc", pid, start + 1, 5), SignalResult::Reused);
+        QCOMPARE(stat()->nice, 0);
+        QCOMPARE(setNice("/proc", pid, start, 5), SignalResult::Sent);
+        QCOMPARE(stat()->nice, 5);
+        if (getuid() != 0) // raising it back is root's
+            QCOMPARE(setNice("/proc", pid, start, -5), SignalResult::Denied);
+        child.kill();
+        QVERIFY(child.waitForFinished());
+        QCOMPARE(setNice("/proc", pid, start, 5), SignalResult::Gone);
     }
 
     void signalsHitOnlyTheProcessMeant()
