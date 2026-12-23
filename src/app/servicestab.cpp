@@ -16,16 +16,68 @@
 #include <QTreeView>
 #include <QVBoxLayout>
 
+#include <bit>
 #include <map>
 
 namespace {
 
-// Sorts numbers as numbers: the cells hold text with units.
+// What the State, Enabled and Scope choices offer. A service is in exactly
+// one kind of each; the last of State and Enabled takes whatever is left
+// (activating, masked, no unit file, ...).
+struct Choice {
+    const char* title;
+    const char* key; // in the state file: a bit set per hidden kind
+    std::vector<const char*> kinds;
+};
+const Choice choices[] = {
+    {"State", "services/hideState", {"Running", "Exited", "Dead", "Failed", "Other"}},
+    {"Enabled", "services/hideEnabled", {"Enabled", "Disabled", "Static", "Other"}},
+    {"Scope", "services/hideScope", {"System", "User"}},
+};
+
+int kindOf(int choice, const core::Service& s)
+{
+    switch (choice) {
+    case 0:
+        return s.active == QLatin1String("failed") ? 3
+               : s.sub == QLatin1String("running") ? 0
+               : s.sub == QLatin1String("exited") ? 1
+               : s.active == QLatin1String("inactive") ? 2
+               : 4;
+    case 1:
+        return s.enabled.startsWith(QLatin1String("enabled")) ? 0
+               : s.enabled == QLatin1String("disabled") ? 1
+               : s.enabled == QLatin1String("static") ? 2
+               : 3;
+    default:
+        return s.user ? 1 : 0;
+    }
+}
+
+// Sorts numbers as numbers: the cells hold text with units. Hides the
+// kinds of service that are switched off.
 class ServiceProxy : public QSortFilterProxyModel {
 public:
     using QSortFilterProxyModel::QSortFilterProxyModel;
 
+    quint32 hidden[std::size(choices)] = {};
+    void setHidden(int choice, quint32 kinds)
+    {
+        beginFilterChange();
+        hidden[choice] = kinds;
+        endFilterChange(Direction::Rows);
+    }
+
 protected:
+    bool filterAcceptsRow(int row, const QModelIndex& parent) const override
+    {
+        const core::Service& service = static_cast<const ServiceModel*>(sourceModel())->at(row);
+        for (int choice = 0; choice < int(std::size(choices)); ++choice)
+            if (hidden[choice] & (1U << kindOf(choice, service)))
+                return false;
+        return QSortFilterProxyModel::filterAcceptsRow(row, parent);
+    }
+
     bool lessThan(const QModelIndex& left, const QModelIndex& right) const override
     {
         const QVariant a = left.data(Qt::UserRole), b = right.data(Qt::UserRole);
@@ -193,6 +245,48 @@ ServicesTab::ServicesTab(QSettings& state, QWidget* parent)
             emit goToProcess(int(service->mainPid));
     });
 
+    // Made after the actions, which they switch on and off; placed before
+    // them, beside the filter. One dropdown per column that sorts services into kinds, named as the
+    // column is: untick a kind to hide it. The choice is kept.
+    for (int choice = 0; choice < int(std::size(choices)); ++choice) {
+        auto* button = new QToolButton(this);
+        auto* menu = new QMenu(button);
+        button->setMenu(menu);
+        button->setPopupMode(QToolButton::InstantPopup);
+        button->setToolTip(QStringLiteral("Which services are listed, by %1").arg(QString::fromLatin1(choices[choice].title).toLower()));
+        const quint32 saved = state.value(QLatin1String(choices[choice].key), 0).toUInt();
+        auto apply = [this, choice, button, menu] {
+            quint32 hidden = 0;
+            const QList<QAction*> kinds = menu->actions();
+            for (int kind = 0; kind < kinds.size(); ++kind)
+                hidden |= kinds.at(kind)->isChecked() ? 0U : 1U << kind;
+            // A selected service that is hidden is no longer selected: the
+            // view would pass the selection to its neighbour.
+            const core::Service* before = current();
+            static_cast<ServiceProxy*>(m_proxy)->setHidden(choice, hidden);
+            if (before && current() != before) {
+                m_view->selectionModel()->clear();
+                m_view->setCurrentIndex({});
+            }
+            updateActions();
+            const int shown = int(kinds.size()) - int(std::popcount(hidden));
+            const QLatin1String title(choices[choice].title);
+            button->setText(hidden ? QStringLiteral("%1: %2 of %3").arg(title).arg(shown).arg(kinds.size()) : QString(title));
+            summarise();
+        };
+        for (size_t kind = 0; kind < choices[choice].kinds.size(); ++kind) {
+            QAction* made = menu->addAction(QLatin1String(choices[choice].kinds[kind]));
+            made->setCheckable(true);
+            made->setChecked(!(saved & (1U << kind)));
+            connect(made, &QAction::toggled, this, apply);
+        }
+        m_kinds[choice] = menu;
+        apply();
+        top->insertWidget(1 + choice, button);
+    }
+    top->insertSpacing(1 + int(std::size(choices)), 8);
+
+    m_summary->setObjectName(QStringLiteral("summary"));
     m_summary->setContentsMargins(8, 4, 8, 6);
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -203,6 +297,7 @@ ServicesTab::ServicesTab(QSettings& state, QWidget* parent)
     layout->addWidget(m_summary);
 
     connect(m_filter, &QLineEdit::textChanged, m_proxy, &QSortFilterProxyModel::setFilterFixedString);
+    connect(m_filter, &QLineEdit::textChanged, this, &ServicesTab::summarise);
     connect(m_view->selectionModel(), &QItemSelectionModel::currentChanged, this, &ServicesTab::updateActions);
     connect(m_view, &QWidget::customContextMenuRequested, this, &ServicesTab::showMenu);
     connect(m_view, &QTreeView::activated, m_process, &QAction::trigger);
@@ -212,6 +307,8 @@ ServicesTab::ServicesTab(QSettings& state, QWidget* parent)
 void ServicesTab::saveState(QSettings& state) const
 {
     state.setValue(QStringLiteral("services/header"), m_view->header()->saveState());
+    for (int choice = 0; choice < int(std::size(choices)); ++choice)
+        state.setValue(QLatin1String(choices[choice].key), static_cast<const ServiceProxy*>(m_proxy)->hidden[choice]);
 }
 
 void ServicesTab::setServices(const std::vector<core::Service>& services)
@@ -226,16 +323,27 @@ void ServicesTab::setServices(const std::vector<core::Service>& services)
         m_view->selectionModel()->clear();
         m_view->setCurrentIndex({});
     }
+    summarise();
+    updateActions();
+}
+
+void ServicesTab::summarise()
+{
+    // Counts are of all services, whatever is listed: a failed one that the
+    // choices hide is still worth knowing about.
+    const int all = m_model->rowCount();
     int running = 0, failed = 0;
-    for (const core::Service& service : services) {
-        running += service.sub == QLatin1String("running");
-        failed += service.active == QLatin1String("failed");
+    for (int row = 0; row < all; ++row) {
+        running += m_model->at(row).sub == QLatin1String("running");
+        failed += m_model->at(row).active == QLatin1String("failed");
     }
-    QString text = QStringLiteral("%1 services  ·  %2 running").arg(services.size()).arg(running);
+    QString text = QStringLiteral("%1 services").arg(all);
+    if (m_proxy->rowCount() != all)
+        text += QStringLiteral("  ·  %1 listed").arg(m_proxy->rowCount());
+    text += QStringLiteral("  ·  %1 running").arg(running);
     if (failed)
         text += QStringLiteral("  ·  %1 failed").arg(failed);
     m_summary->setText(text);
-    updateActions();
 }
 
 const core::Service* ServicesTab::current() const
@@ -281,7 +389,14 @@ bool ServicesTab::select(const QString& name, bool user)
     if (row < 0)
         return false;
     m_filter->clear();
-    const QModelIndex index = m_proxy->mapFromSource(m_model->index(row, 0));
+    QModelIndex index = m_proxy->mapFromSource(m_model->index(row, 0));
+    if (!index.isValid()) {
+        // Asked for by name, hidden by kind: the kinds give way.
+        for (QMenu* menu : m_kinds)
+            for (QAction* kind : menu->actions())
+                kind->setChecked(true);
+        index = m_proxy->mapFromSource(m_model->index(row, 0));
+    }
     m_view->setCurrentIndex(index);
     m_view->scrollTo(index, QAbstractItemView::PositionAtCenter);
     m_view->setFocus();
