@@ -113,6 +113,18 @@ ProcessesTab::ProcessesTab(QSettings& state, QWidget* parent)
     menu->addActions({m_forceKill, m_endTree});
     menu->addSeparator();
     menu->addActions({m_suspend, m_resume});
+    // Lowering a priority is anyone's right; raising it needs admin mode.
+    m_priority = new QMenu(QStringLiteral("Priority"), this);
+    const std::pair<const char*, int> levels[] = {{"High", -10},      {"Above normal", -5}, {"Normal", 0},
+                                                  {"Below normal", 5}, {"Low", 10},          {"Lowest", 19}};
+    for (const auto& [label, nice] : levels)
+        connect(m_priority->addAction(QStringLiteral("%1 (%2)").arg(QLatin1String(label)).arg(nice)), &QAction::triggered,
+                this, [this, nice] {
+                    const QModelIndex index = current();
+                    if (m_model->isProcess(index))
+                        emit niceRequested(m_model->targets(index, m_model->isApp(index)), nice);
+                });
+    menu->addMenu(m_priority);
     m_end->setDefaultAction(m_endTask);
     m_end->setMenu(menu);
     m_end->setPopupMode(QToolButton::MenuButtonPopup);
@@ -189,7 +201,7 @@ QModelIndex ProcessesTab::current() const
 void ProcessesTab::updateActions()
 {
     const bool process = m_model->isProcess(current());
-    for (QAction* action : {m_endTask, m_forceKill, m_endTree, m_suspend, m_resume})
+    for (QAction* action : {m_endTask, m_forceKill, m_endTree, m_suspend, m_resume, m_priority->menuAction()})
         action->setEnabled(process);
 }
 
@@ -247,7 +259,8 @@ void ProcessesTab::signalsFailed(const QStringList& failures)
     if (failures.isEmpty())
         return;
     const QString more = failures.size() > 1 ? QStringLiteral(" (and %1 more)").arg(failures.size() - 1) : QString();
-    m_bar->say(QStringLiteral("Not signalled: %1%2. Processes of other users need admin mode.").arg(failures.first(), more));
+    const QString hint = m_admin ? QString() : QStringLiteral(" Other users' processes, and raising a priority, need admin mode.");
+    m_bar->say(QStringLiteral("Not done: %1%2.%3").arg(failures.first(), more, hint));
 }
 
 void ProcessesTab::showRowMenu(const QPoint& at)
@@ -258,6 +271,7 @@ void ProcessesTab::showRowMenu(const QPoint& at)
     menu.addActions({m_endTask, m_forceKill, m_endTree});
     menu.addSeparator();
     menu.addActions({m_suspend, m_resume});
+    menu.addMenu(m_priority);
     menu.exec(m_view->viewport()->mapToGlobal(at));
 }
 

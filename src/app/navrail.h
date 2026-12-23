@@ -12,7 +12,7 @@ class QVBoxLayout;
 class NavRail : public QWidget {
     Q_OBJECT
 public:
-    enum Icon { Processes, Performance };
+    enum Icon { Processes, Performance, Admin };
 
     explicit NavRail(QWidget* parent = nullptr);
 
@@ -21,10 +21,21 @@ public:
     void setCurrent(int page);
     int current() const;
 
+    // The switch for admin mode, at the bottom, apart from the pages. While
+    // it is on the whole rail takes the danger colour: nobody should have
+    // to wonder whether the window can reach every process.
+    void addAdminSwitch(const QString& name);
+    void setAdmin(bool on);
+
 signals:
     void selected(int page);
+    void adminRequested(bool on);
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
 
 private:
     QVBoxLayout* m_layout;
     QList<QAbstractButton*> m_buttons;
+    QAbstractButton* m_admin = nullptr;
 };

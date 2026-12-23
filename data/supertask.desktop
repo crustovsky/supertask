@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=supertask
+GenericName=Task Manager
+Comment=Apps with their processes, performance graphs, services
+Exec=supertask
+Icon=utilities-system-monitor
+Terminal=false
+Categories=System;Monitor;Qt;
+Keywords=task;process;kill;cpu;memory;performance;
+StartupWMClass=supertask

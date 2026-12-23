@@ -12,6 +12,7 @@ class ProcessModel;
 class QAction;
 class QLabel;
 class QLineEdit;
+class QMenu;
 class QSettings;
 class QSortFilterProxyModel;
 class QToolButton;
@@ -27,9 +28,11 @@ public:
     void saveState(QSettings& state) const;
     void say(const QString& message);
     void signalsFailed(const QStringList& failures);
+    void setAdmin(bool on) { m_admin = on; }
 
 signals:
     void signalRequested(const QList<Target>& targets, int signal);
+    void niceRequested(const QList<Target>& targets, int nice);
     // What a sample must hold has changed: take one now.
     void optionsChanged();
 
@@ -60,5 +63,7 @@ private:
     QAction* m_suspend;
     QAction* m_resume;
     QAction* m_kernelThreads;
+    QMenu* m_priority;
+    bool m_admin = false;
     bool m_firstRows = true;
 };

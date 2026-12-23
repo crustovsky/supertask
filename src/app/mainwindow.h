@@ -37,6 +37,7 @@ private:
     bool paused() const;
     Request request() const;
     void openPage(int page);
+    void onAdminChanged(bool on, const QString& problem);
 
     QSettings m_state;
     QThread m_thread;

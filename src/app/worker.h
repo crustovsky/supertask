@@ -4,6 +4,7 @@
 
 #include "core/sampler.h"
 #include "core/snapshot.h"
+#include "helperclient.h"
 
 #include <QList>
 #include <QObject>
@@ -31,13 +32,21 @@ public:
 
     void sample(const Request& request);
     void signalAll(const QList<Target>& targets, int signal);
+    void niceAll(const QList<Target>& targets, int nice);
+    // Starts or stops the root helper. adminChanged follows.
+    void setAdmin(bool on);
 
 signals:
     void sampled(core::SnapshotPtr snapshot);
     // One line per target that was not signalled, for the user.
     void signalled(QStringList failures);
+    // problem is for the user, and empty when there is nothing to say.
+    void adminChanged(bool on, QString problem);
 
 private:
+    void actOnAll(const QList<Target>& targets, core::HelperRequest::Kind kind, int value);
+
+    HelperClient m_helper;
     core::Sampler m_sampler;
     core::SystemSampler m_system;
     std::optional<core::DesktopIndex> m_desktop;

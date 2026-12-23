@@ -1,0 +1,39 @@
+# Maintainer: Michal Skorupka <michal@skorupka.me>
+# Builds the tip of main: there is no release yet. Installs the window, the
+# root helper for admin mode and the polkit policy that lets pkexec start it.
+pkgname=supertask-git
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Task manager with the workflow of the Windows one: apps with their processes, performance graphs"
+arch=('x86_64' 'aarch64')
+url="https://github.com/crustovsky/supertask"
+# No licence is declared until the repository has a LICENSE file.
+license=('unknown')
+depends=('qt6-base')
+makedepends=('cmake' 'ninja' 'git')
+optdepends=('polkit: admin mode'
+            'hyprpolkitagent: the password prompt for admin mode under Hyprland')
+provides=('supertask')
+conflicts=('supertask')
+options=('!debug')
+source=("supertask::git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd supertask
+  printf '0.1.0.r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+build() {
+  cmake -S supertask -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build
+}
+
+check() {
+  QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+}

@@ -7,6 +7,7 @@ qt_add_library(supertask_app STATIC
   format.cpp
   instance.cpp
   worker.cpp
+  helperclient.cpp
   processmodel.cpp
   messagebar.cpp
   navrail.cpp

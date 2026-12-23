@@ -1,5 +1,7 @@
 #include "navrail.h"
 
+#include "theme.h"
+
 #include <QAbstractButton>
 #include <QPainter>
 #include <QPainterPath>
@@ -14,7 +16,7 @@ public:
         , m_icon(icon)
     {
         setCheckable(true);
-        setAutoExclusive(true);
+        setAutoExclusive(icon != NavRail::Admin);
         setFocusPolicy(Qt::TabFocus);
     }
     QSize sizeHint() const override { return {48, 44}; }
@@ -53,6 +55,19 @@ protected:
             for (const QPointF point : {QPointF(6, 11), QPointF(8, 6.5), QPointF(11, 14), QPointF(13, 10), QPointF(18.5, 10)})
                 pulse.lineTo(point);
             painter.drawPath(pulse);
+            break;
+        }
+        case NavRail::Admin: { // a shield, filled while admin mode is on
+            QPainterPath shield(QPointF(10, 1.5));
+            shield.lineTo(17, 4.5);
+            shield.lineTo(17, 9.5);
+            shield.cubicTo(17, 14, 14, 17, 10, 18.5);
+            shield.cubicTo(6, 17, 3, 14, 3, 9.5);
+            shield.lineTo(3, 4.5);
+            shield.closeSubpath();
+            if (isChecked())
+                painter.setBrush(theme::color(theme::Danger));
+            painter.drawPath(shield);
             break;
         }
         }
@@ -103,4 +118,36 @@ int NavRail::current() const
         if (m_buttons[page]->isChecked())
             return page;
     return 0;
+}
+
+void NavRail::addAdminSwitch(const QString& name)
+{
+    m_admin = new NavButton(Admin, this);
+    m_admin->setToolTip(name);
+    m_admin->setAccessibleName(name);
+    m_layout->addWidget(m_admin);
+    // The button shows what is, not what was asked for: it turns on when
+    // the helper answers, which may be a password prompt later, or never.
+    connect(m_admin, &QAbstractButton::clicked, this, [this](bool on) {
+        m_admin->setChecked(!on);
+        emit adminRequested(on);
+    });
+}
+
+void NavRail::setAdmin(bool on)
+{
+    if (m_admin)
+        m_admin->setChecked(on);
+    update();
+}
+
+void NavRail::paintEvent(QPaintEvent*)
+{
+    if (!m_admin || !m_admin->isChecked())
+        return;
+    QPainter painter(this);
+    QColor tint = theme::color(theme::Danger);
+    tint.setAlphaF(0.22f);
+    painter.fillRect(rect(), tint);
+    painter.fillRect(QRect(width() - 2, 0, 2, height()), theme::color(theme::Danger));
 }

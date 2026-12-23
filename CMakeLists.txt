@@ -26,6 +26,12 @@ include_directories(${CMAKE_SOURCE_DIR}/src)
 
 add_subdirectory(src/core)
 add_subdirectory(src/app)
+add_subdirectory(src/helper)
+
+# The helper's path is fixed: the polkit policy names it, and so does the
+# window. A prefix other than /usr needs both changed.
+install(FILES data/io.github.crustovsky.supertask.policy DESTINATION share/polkit-1/actions)
+install(FILES data/supertask.desktop DESTINATION share/applications)
 
 if(BUILD_TESTING)
   find_package(Qt6 6.10 REQUIRED COMPONENTS Test)

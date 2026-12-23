@@ -43,6 +43,7 @@ MainWindow::MainWindow(const Config& config)
     m_pages->addWidget(m_processes);
     m_nav->addPage(NavRail::Performance, QStringLiteral("Performance"));
     m_pages->addWidget(new QWidget(m_pages));
+    m_nav->addAdminSwitch(QStringLiteral("Admin mode: see and act on every process (asks for your password)"));
     auto* layout = new QHBoxLayout(central);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
@@ -54,6 +55,9 @@ MainWindow::MainWindow(const Config& config)
 
     connect(m_worker, &Worker::signalled, m_processes, &ProcessesTab::signalsFailed);
     connect(m_processes, &ProcessesTab::signalRequested, m_worker, &Worker::signalAll);
+    connect(m_processes, &ProcessesTab::niceRequested, m_worker, &Worker::niceAll);
+    connect(m_nav, &NavRail::adminRequested, m_worker, &Worker::setAdmin);
+    connect(m_worker, &Worker::adminChanged, this, &MainWindow::onAdminChanged);
     connect(m_processes, &ProcessesTab::optionsChanged, this, &MainWindow::requestSample);
     m_timer.setInterval(config.refreshMs);
     connect(&m_timer, &QTimer::timeout, this, &MainWindow::requestSample);
@@ -132,6 +136,18 @@ void MainWindow::onSampled(const core::SnapshotPtr& snapshot)
         if (!grabTo.isEmpty() || qEnvironmentVariableIsSet("SUPERTASK_BENCH_EXIT"))
             QCoreApplication::quit();
     }
+}
+
+// Admin mode changes what the rows hold, not the rows: the page, the
+// selection and the scroll position stay where they are.
+void MainWindow::onAdminChanged(bool on, const QString& problem)
+{
+    m_nav->setAdmin(on);
+    m_processes->setAdmin(on);
+    setWindowTitle(on ? QStringLiteral("supertask (admin)") : QStringLiteral("supertask"));
+    if (!problem.isEmpty())
+        say(problem);
+    requestSample();
 }
 
 void MainWindow::comeForward()

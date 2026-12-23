@@ -13,6 +13,8 @@ set_tests_properties(model PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # samples, and End task from the button down to a real child process.
 qt_add_executable(test_window test_window.cpp)
 target_link_libraries(test_window PRIVATE supertask_app Qt6::Test)
-target_compile_definitions(test_window PRIVATE FIXTURES="${CMAKE_SOURCE_DIR}/tests/fixtures")
+target_compile_definitions(test_window PRIVATE FIXTURES="${CMAKE_SOURCE_DIR}/tests/fixtures"
+  HELPER="$<TARGET_FILE:supertask-helper>")
+add_dependencies(test_window supertask-helper)
 add_test(NAME window COMMAND test_window)
 set_tests_properties(window PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

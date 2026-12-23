@@ -165,10 +165,15 @@ A button, off at every start. The GUI never runs as root.
 
 - It starts `/usr/lib/supertask/supertask-helper` through `pkexec`: one password
   prompt, from the system's polkit agent
+- The password is asked each time the mode is turned on (`auth_admin`, not
+  `auth_admin_keep`): off at every start means nothing is remembered
 - The helper runs the same collector as root and talks over stdin and stdout.
   It exits when the pipe closes
 - It takes a fixed list of requests: sample, signal, set priority, unit action.
-  It validates every field and never runs a command or opens a path it is sent
+  It validates every field and never runs a command or opens a path it is sent.
+  Anything else makes it exit; it does not guess
+- `SUPERTASK_HELPER=<path>` runs a helper as the user, without `pkexec`: for
+  tests only
 - It adds disk, network, GPU and path details for all processes, and actions on
   them
 - Turning it on keeps the tab, selection and scroll position. The window shows

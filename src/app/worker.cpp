@@ -13,6 +13,19 @@ Worker::Worker()
     : m_hyprland(core::hyprlandSocket())
     , m_user(getuid())
 {
+    m_helper.setParent(this); // so that it moves to the worker thread with this
+    connect(&m_helper, &HelperClient::ready, this, [this] { emit adminChanged(true, {}); });
+    connect(&m_helper, &HelperClient::failed, this, [this](const QString& why) { emit adminChanged(false, why); });
+}
+
+void Worker::setAdmin(bool on)
+{
+    if (on) {
+        m_helper.start();
+    } else {
+        m_helper.stop();
+        emit adminChanged(false, {});
+    }
 }
 
 void Worker::sample(const Request& request)
@@ -25,7 +38,12 @@ void Worker::sample(const Request& request)
 
     auto snapshot = std::make_shared<core::Snapshot>();
     if (request.processes) {
-        core::Sample sample = m_sampler.sample(now, request.options);
+        // In admin mode the helper reads /proc as root; the same collector,
+        // so the rows are the same rows with fewer blanks.
+        std::optional<core::Sample> fromHelper;
+        if (m_helper.isReady())
+            fromHelper = m_helper.sample(request.options);
+        core::Sample sample = fromHelper ? std::move(*fromHelper) : m_sampler.sample(now, request.options);
         bench::value("sample-us", timer.nsecsElapsed() / 1000);
         const core::Windows windows = core::queryWindows(m_hyprland);
         *snapshot = core::buildSnapshot(std::move(sample), windows, m_user, m_desktop ? &*m_desktop : nullptr);
@@ -44,14 +62,29 @@ void Worker::sample(const Request& request)
     }
 }
 
-void Worker::signalAll(const QList<Target>& targets, int signal)
+void Worker::actOnAll(const QList<Target>& targets, core::HelperRequest::Kind kind, int value)
 {
     QStringList failures;
     for (const Target& target : targets) {
-        const core::SignalResult result = core::sendSignal("/proc", target.pid, target.startTime, signal);
+        std::optional<core::SignalResult> result;
+        if (m_helper.isReady())
+            result = m_helper.act(kind, target.pid, target.startTime, value);
+        if (!result)
+            result = kind == core::HelperRequest::Signal ? core::sendSignal("/proc", target.pid, target.startTime, value)
+                                                         : core::setNice("/proc", target.pid, target.startTime, value);
         // A process that exited by itself is what was wanted anyway.
-        if (result == core::SignalResult::Denied || result == core::SignalResult::Failed)
-            failures << QStringLiteral("%1 (%2): %3").arg(target.name).arg(target.pid).arg(core::describe(result));
+        if (*result == core::SignalResult::Denied || *result == core::SignalResult::Failed)
+            failures << QStringLiteral("%1 (%2): %3").arg(target.name).arg(target.pid).arg(core::describe(*result));
     }
     emit signalled(failures);
+}
+
+void Worker::signalAll(const QList<Target>& targets, int signal)
+{
+    actOnAll(targets, core::HelperRequest::Signal, signal);
+}
+
+void Worker::niceAll(const QList<Target>& targets, int nice)
+{
+    actOnAll(targets, core::HelperRequest::Nice, nice);
 }
