@@ -5,6 +5,8 @@
 #include "core/sampler.h"
 #include "core/signal.h"
 #include "core/snapshot.h"
+#include "core/history.h"
+#include "core/system.h"
 #include "core/systemdunit.h"
 
 #include <QProcess>
@@ -271,6 +273,136 @@ private slots:
         QVERIFY(!find(all, 2)->memory);
 
         QVERIFY(Sampler("/nonexistent").sample(1, options).processes.empty());
+    }
+
+    void systemParsers()
+    {
+        const auto cpus = parseCpuLines("cpu  300 0 200 1300 200 0 0 0 0 0\ncpu0 250 0 150 550 50 0 0 0 0 0\n"
+                                        "cpu1 50 0 50 750 150 0 0 0 0 0\nintr 5\n");
+        QVERIFY(cpus);
+        QCOMPARE(cpus->size(), size_t(3));
+        QCOMPARE((*cpus)[1].total, 1000u);
+        QCOMPARE((*cpus)[2].idle, 900u);
+        QVERIFY(!parseCpuLines("cpu  300 0 200 1300\ncpu0 250 0 x 550\n"));
+        QVERIFY(!parseCpuLines("intr 5\n"));
+        QVERIFY(!parseCpuLines(""));
+        // A last line without its newline is not counted, never half read.
+        QCOMPARE(parseCpuLines("cpu  1 2 3 4\ncpu0 1 2 3 4\ncpu1 1 2 3")->size(), size_t(2));
+
+        const QByteArray meminfo = "MemTotal: 16000000 kB\nMemAvailable: 10000000 kB\nCached: 3000000 kB\n"
+                                   "Shmem: 500000 kB\nSReclaimable: 200000 kB\nSwapTotal: 4000000 kB\nSwapFree: 3000000 kB\n";
+        const auto mem = parseMemDetail(meminfo);
+        QVERIFY(mem);
+        QCOMPARE(mem->cached, 2700000ull * 1024); // shmem is not a cache
+        QCOMPARE(mem->swapTotal - mem->swapFree, 1000000ull * 1024);
+        QVERIFY(!parseMemDetail(meminfo.chopped(1)));
+        QVERIFY(!parseMemDetail("MemTotal: 16000000 kB\n"));
+
+        const auto disks = parseDiskStats(" 259 0 nvme0n1 100 0 6096 50 200 0 6048 80 0 2000 130 0 0\n"
+                                          " 7 0 loop0 1 0 2\ngarbage\n\n 8 0 sda 1 0 8 0 1 0 16 0 0 5 5");
+        QCOMPARE(disks.size(), size_t(1)); // short, garbage and unterminated lines are dropped
+        QCOMPARE(disks[0].name, QByteArray("nvme0n1"));
+        QCOMPARE(disks[0].bytesRead, 6096u * 512);
+        QCOMPARE(disks[0].bytesWritten, 6048u * 512);
+        QCOMPARE(disks[0].busyMs, 2000u);
+
+        const auto nets = parseNetDev("Inter-|   Receive  |  Transmit\n face |bytes packets|bytes packets\n"
+                                      "    lo: 5000 50 0 0 0 0 0 0 6000 50 0 0 0 0 0 0\n"
+                                      " wlan0:2001000 10 0 0 0 0 0 0 1000500 10 0 0 0 0 0 0\n eth0: 1 2 3\n");
+        QCOMPARE(nets.size(), size_t(2));
+        QCOMPARE(nets[1].name, QByteArray("wlan0")); // no space after the colon once numbers are wide
+        QCOMPARE(nets[1].bytesReceived, 2001000u);
+        QCOMPARE(nets[1].bytesSent, 1000500u);
+        QVERIFY(parseNetDev("").empty());
+
+        QCOMPARE(parseLoadAvg("1.10 1.07 0.84 1/1025 611900\n")->five, 1.07);
+        QVERIFY(!parseLoadAvg("1.10 1.07"));
+        QVERIFY(!parseLoadAvg("a b c d\n"));
+        QCOMPARE(*parseUptime("100134.36 418839.90\n"), 100134u);
+        QVERIFY(!parseUptime("100134.3"));
+        QVERIFY(!parseUptime(""));
+        QCOMPARE(parseZramStat("1310859264 614070604 704585728 0 1565417472\n")->used, 704585728u);
+        QVERIFY(!parseZramStat("1310859264 614070604 7045"));
+        QCOMPARE(*parseMilliDegrees("45125\n"), 45.125);
+        QCOMPARE(*parseMilliDegrees("-5000\n"), -5.0);
+        QVERIFY(!parseMilliDegrees("451"));
+        QVERIFY(!parseMilliDegrees("\n"));
+        QVERIFY(!parseMilliDegrees("warm\n"));
+        QCOMPARE(parseCpuModel("processor\t: 0\nmodel name\t: Test CPU 9000\nmodel name\t: Other\n"),
+                 QStringLiteral("Test CPU 9000"));
+        QCOMPARE(parseCpuModel("model name\t: cut"), QString());
+    }
+
+    void systemSamplerTurnsTwoReadsIntoRates()
+    {
+        SystemSampler sampler(FIXTURES "/proc-a", FIXTURES "/sys");
+        const Performance first = sampler.sample(1'000'000'000, false);
+        QVERIFY(!first.cpu.usage);
+        QVERIFY(first.cpu.cores.empty());
+        QCOMPARE(first.cpu.model, QStringLiteral("Test CPU 9000"));
+        QCOMPARE(first.disks.size(), size_t(1)); // no partition, loop or zram
+        QVERIFY(!first.disks[0].read);
+        QVERIFY(first.disks[0].model.isEmpty()); // /sys is not read without detail
+        QVERIFY(!first.cpu.temperature);
+        QCOMPARE(first.nets.size(), size_t(2)); // hardware and the tunnel; not lo, not veth
+        QVERIFY(!first.nets[0].receive);
+
+        sampler.setRoots(FIXTURES "/proc-b", FIXTURES "/sys");
+        const Performance second = sampler.sample(3'000'000'000, true);
+        QCOMPARE(*second.cpu.usage, 30.0);
+        QCOMPARE(second.cpu.cores, (std::vector<double>{60.0, 0.0}));
+        QCOMPARE(*second.cpu.mhz, 2500.0);
+        QCOMPARE(*second.cpu.temperature, 45.125); // k10temp, not the ACPI zone
+        QCOMPARE(second.cpu.load->one, 1.10);
+        QCOMPARE(*second.cpu.uptime, 100134u);
+        QCOMPARE(second.memory.info->total - second.memory.info->available, 6000000ull * 1024);
+        QCOMPARE(second.memory.zram->stored, 1310859264u);
+        const DiskState& disk = second.disks[0];
+        QCOMPARE(disk.name, QStringLiteral("nvme0n1"));
+        QCOMPARE(*disk.read, 1048576.0);
+        QCOMPARE(*disk.write, 524288.0);
+        QCOMPARE(*disk.active, 50.0);
+        QCOMPARE(disk.model, QStringLiteral("Test Drive 1TB"));
+        QCOMPARE(disk.size, 2000000ull * 512);
+        QCOMPARE(*disk.temperature, 38.85);
+        const NetState& wlan = second.nets[0];
+        QCOMPARE(wlan.name, QStringLiteral("wlan0"));
+        QCOMPARE(*wlan.receive, 1'000'000.0);
+        QCOMPARE(*wlan.send, 500'000.0);
+        QCOMPARE(wlan.state, QStringLiteral("up"));
+        QVERIFY(!wlan.mbps); // wifi reports -1
+        QCOMPARE(*second.nets[1].receive, 0.0);
+
+        // Counters that went back (a device reset) give a blank, not a huge number.
+        sampler.setRoots(FIXTURES "/proc-a", FIXTURES "/sys");
+        const Performance back = sampler.sample(5'000'000'000, false);
+        QVERIFY(!back.disks[0].read);
+        QVERIFY(!back.nets[0].receive);
+        QVERIFY(!back.cpu.usage);
+
+        PerfHistory history;
+        history.push(first);
+        QCOMPARE(history.cpu.size(), 0); // a blank leaves no point
+        history.push(second);
+        QCOMPARE(history.cpu.size(), 1);
+        QCOMPARE(history.cores.size(), size_t(2));
+        QCOMPARE(history.memory.at(0), 25.0);
+        QCOMPARE(history.memory.at(1), 37.5);
+        QCOMPARE(history.disks.at(QStringLiteral("nvme0n1")).active.at(0), 50.0);
+        QCOMPARE(history.nets.at(QStringLiteral("wlan0")).receive.max(), 1'000'000.0);
+        Performance unplugged = second;
+        unplugged.disks.clear();
+        history.push(unplugged);
+        QVERIFY(history.disks.empty());
+
+        History ring;
+        for (int i = 0; i < History::Capacity + 5; ++i)
+            ring.push(i);
+        QCOMPARE(ring.size(), int(History::Capacity));
+        QCOMPARE(ring.at(0), 5.0);
+        QCOMPARE(ring.at(History::Capacity - 1), double(History::Capacity + 4));
+
+        QVERIFY(SystemSampler("/nonexistent", "/nonexistent").sample(1, true).disks.empty());
     }
 
     void placing()
