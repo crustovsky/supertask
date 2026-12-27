@@ -6,6 +6,10 @@
 
 #include <QWidget>
 
+// The one size of text that annotates: the captions in graphs, the scale
+// lines beside them, the values in the device list. Times the window's font.
+inline constexpr double SmallText = 0.9;
+
 class Graph : public QWidget {
 public:
     explicit Graph(theme::Color color, QWidget* parent = nullptr);
@@ -16,6 +20,9 @@ public:
     void setSeries(const core::History* solid, const core::History* dashed = nullptr);
     // A fixed top (100 for percent), or 0 to fit the data, never below floor.
     void setTop(double fixed, double floor = 0);
+    // What the lower edge stands for: 0, but 20 for degrees Celsius,
+    // which a running machine is never below.
+    void setBottom(double bottom) { m_bottom = bottom; }
     // No grid: for the small graphs of the device list and the core grid.
     void setCompact(bool compact);
     // A name in the corner, for a graph among several of a kind.
@@ -33,6 +40,7 @@ private:
     const core::History* m_dashed = nullptr;
     double m_fixed = 100;
     double m_floor = 0;
+    double m_bottom = 0;
     bool m_compact = false;
     QString m_caption;
 };

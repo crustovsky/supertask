@@ -3,6 +3,7 @@
 #include "config.h"
 
 #include <QApplication>
+#include <QEvent>
 #include <QFontDatabase>
 #include <QPalette>
 #include <QStyleFactory>
@@ -42,6 +43,30 @@ const Entry table[ColorCount] = {
 };
 
 QColor colors[ColorCount];
+
+// Holds the config's font against the platform theme. qt6ct sets its own
+// font on the application once the event loop runs, and again whenever its
+// settings change: after the config's, which it would replace.
+class FontKeeper : public QObject {
+public:
+    explicit FontKeeper(const QFont& font)
+        : QObject(qApp)
+        , m_font(font)
+    {
+        qApp->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (watched == qApp && event->type() == QEvent::ApplicationFontChange && QApplication::font() != m_font)
+            QMetaObject::invokeMethod(this, [this] { QApplication::setFont(m_font); }, Qt::QueuedConnection);
+        return false;
+    }
+
+private:
+    QFont m_font;
+};
 
 QPalette palette()
 {
@@ -116,6 +141,7 @@ QStringList apply(const Config& config)
         if (config.fontSize > 0)
             font.setPointSizeF(config.fontSize);
         QApplication::setFont(font);
+        new FontKeeper(font);
     }
     return problems;
 }

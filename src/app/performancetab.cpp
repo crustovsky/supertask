@@ -24,7 +24,8 @@ namespace {
 class CardButton : public QAbstractButton {
 public:
     using QAbstractButton::QAbstractButton;
-    QSize sizeHint() const override { return {230, 58}; }
+    // Two lines of text, whatever the font.
+    QSize sizeHint() const override { return {230, std::max(58, 2 * fontMetrics().lineSpacing() + 16)}; }
 
 protected:
     void paintEvent(QPaintEvent*) override
@@ -68,12 +69,13 @@ PerformanceTab::PerformanceTab(core::PerfHistory* history, int refreshMs, QSetti
     m_list->setContentsMargins(0, 0, 0, 0);
     m_list->setSpacing(0);
     m_list->addStretch(1);
-    auto* scroll = new QScrollArea(this);
+    auto* scroll = m_scroll = new QScrollArea(this);
     scroll->setWidget(listHost);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scroll->setFixedWidth(250);
+    m_small = font();
+    m_small.setPointSizeF(m_small.pointSizeF() * SmallText);
 
     m_title = new QLabel(this);
     m_title->setObjectName(QStringLiteral("title"));
@@ -129,6 +131,9 @@ PerformanceTab::PerformanceTab(core::PerfHistory* history, int refreshMs, QSetti
     dim.setColor(QPalette::WindowText, theme::color(theme::Dim));
     for (QLabel* label : {m_subtitle, m_scale, m_span, m_secondCaption, m_secondScale})
         label->setPalette(dim);
+    // What says how to read a graph is an annotation, and is set as one.
+    for (QLabel* label : {m_scale, m_span, m_secondCaption, m_secondScale})
+        label->setFont(m_small);
 
     auto* head = new QHBoxLayout;
     head->addWidget(m_title);
@@ -193,7 +198,7 @@ std::vector<PerformanceTab::Device> PerformanceTab::devices() const
             continue;
         QString value;
         if (net.receive && net.send)
-            value = QStringLiteral("↓ %1  ↑ %2").arg(format::bitRate(*net.receive), format::bitRate(*net.send));
+            value = QStringLiteral("↓ %1 ↑ %2").arg(format::bitRate(*net.receive), format::bitRate(*net.send));
         // A network card fits its own traffic, never finer than 100 Kbps.
         list.push_back({QStringLiteral("net:") + net.name, net.name, theme::GraphNetwork, &it->second.receive, value, 0, 12500});
     }
@@ -228,9 +233,9 @@ std::vector<PerformanceTab::Device> PerformanceTab::devices() const
         const auto past = hottest ? m_history->temps.find(hottest->name) : m_history->temps.end();
         QString value;
         if (hottest)
-            value = fontMetrics().elidedText(QStringLiteral("%1  %2").arg(format::degrees(hottest->celsius), hottest->name), Qt::ElideRight, 130);
+            value = QFontMetrics(m_small).elidedText(QStringLiteral("%1  %2").arg(format::degrees(hottest->celsius), hottest->name), Qt::ElideRight, 24 * QFontMetrics(m_small).averageCharWidth());
         list.push_back({QStringLiteral("temps"), QStringLiteral("Temperatures"), theme::GraphTemperature,
-                        past != m_history->temps.end() ? &past->second : nullptr, value});
+                        past != m_history->temps.end() ? &past->second : nullptr, value, 100, 0, 20});
     }
     return list;
 }
@@ -276,6 +281,15 @@ void PerformanceTab::refresh()
     m_second->setSeries(nullptr);
     m_history->prune();
     const std::vector<Device> list = devices();
+    // The list is as wide as the widest text it has shown, in the font in
+    // use, and no wider: the room goes to the graphs. It only grows, so a
+    // rate that gains a digit moves the graphs once, not back and forth.
+    QFont bold = font();
+    bold.setBold(true);
+    for (const Device& device : list)
+        m_cardText = std::max({m_cardText, QFontMetrics(bold).horizontalAdvance(device.title),
+                               QFontMetrics(m_small).horizontalAdvance(device.value)});
+    m_scroll->setFixedWidth(8 + 72 + 6 + m_cardText + 8); // margin, graph, gap, text, margin
     bool same = list.size() == m_cards.size();
     for (size_t i = 0; same && i < list.size(); ++i)
         same = list[i].id == m_cards[i].id;
@@ -286,8 +300,10 @@ void PerformanceTab::refresh()
         const Device& device = list[i];
         const Card& card = m_cards[i];
         card.graph->setTop(device.top, device.floor);
+        card.graph->setBottom(device.bottom);
         card.graph->setSeries(device.history);
-        card.text->setText(QStringLiteral("<b>%1</b><br><span style='color:%2'>%3</span>")
+        card.text->setText(QStringLiteral("<b>%2</b><br><span style='color:%3; font-size:%1pt'>%4</span>")
+                               .arg(m_small.pointSizeF(), 0, 'f', 1)
                                .arg(device.title.toHtmlEscaped(), theme::color(theme::Dim).name(),
                                     device.value.toHtmlEscaped()));
         card.button->setChecked(device.id == m_selected);
@@ -359,7 +375,7 @@ void PerformanceTab::layoutStats()
 }
 
 void PerformanceTab::showGrid(const std::vector<std::pair<QString, const core::History*>>& graphs, theme::Color color,
-                              bool captions)
+                              bool captions, double bottom)
 {
     m_coreBox->setVisible(!graphs.empty());
     if (m_coreGraphs.size() != graphs.size() || m_gridCaptions != captions) {
@@ -381,6 +397,7 @@ void PerformanceTab::showGrid(const std::vector<std::pair<QString, const core::H
     }
     for (size_t i = 0; i < graphs.size(); ++i) {
         m_coreGraphs[i]->setColor(color);
+        m_coreGraphs[i]->setBottom(bottom);
         m_coreGraphs[i]->setSeries(graphs[i].second);
         m_coreGraphs[i]->setToolTip(QStringLiteral("<qt>%1</qt>").arg(graphs[i].first.toHtmlEscaped()));
         m_coreGraphs[i]->setCaption(captions ? graphs[i].first : QString());

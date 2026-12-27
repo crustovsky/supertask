@@ -109,8 +109,8 @@ void PerformanceTab::showTemperatures()
                              &past);
     }
     m_scale->setText(sensors.empty() ? QStringLiteral("Every sensor is switched off")
-                                     : QStringLiteral("Every graph runs from 0 to 100 °C"));
-    showGrid(sensors, theme::GraphTemperature, true);
+                                     : QStringLiteral("Every graph runs from 20 to 100 °C"));
+    showGrid(sensors, theme::GraphTemperature, true, 20);
     setStats({});
 }
 
