@@ -3,7 +3,7 @@
 # that lets pkexec start it. The checksum is of the tag's source tarball and
 # is written by tools/release.sh --checksum once the tag is up.
 pkgname=supertask
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Task manager with the workflow of the Windows one: apps with their processes, performance graphs, services"
 arch=('x86_64' 'aarch64')
