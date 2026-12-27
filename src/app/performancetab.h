@@ -15,6 +15,7 @@ class QAbstractButton;
 class QGridLayout;
 class QLabel;
 class QMenu;
+class QScrollArea;
 class QSettings;
 class QToolButton;
 class QVBoxLayout;
@@ -40,6 +41,7 @@ private:
         QString value;
         double top = 100; // 0 fits the data, never below floor
         double floor = 0;
+        double bottom = 0; // what the lower edge stands for
     };
     struct Card {
         QString id;
@@ -53,7 +55,8 @@ private:
     void showDetail();
     // A grid of small graphs below or in place of the large one: the
     // cores of the CPU, the engines of a GPU, the temperature sensors.
-    void showGrid(const std::vector<std::pair<QString, const core::History*>>& graphs, theme::Color color, bool captions);
+    void showGrid(const std::vector<std::pair<QString, const core::History*>>& graphs, theme::Color color, bool captions,
+                  double bottom = 0);
     void showGraphMenu(const QPoint& globalAt);
     void setPerCore(bool perCore);
     void showGpu(const QString& name);
@@ -85,6 +88,9 @@ private:
     QMenu* m_graphMenu;
     bool m_perCore = true;
     QMenu* m_sensorMenu;
+    QFont m_small; // SmallText of the window's font
+    int m_cardText = 0; // the widest text the list has shown
+    QScrollArea* m_scroll;
     QStringList m_hiddenSensors; // by name; a sensor not yet seen is on
     QLabel* m_stats;
     QList<QPair<QString, QString>> m_statPairs;

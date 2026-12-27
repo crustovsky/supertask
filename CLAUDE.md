@@ -155,7 +155,9 @@ Temperatures come from hwmon (NVML for Nvidia). A sensor whose device is
 runtime suspended is not read.
 
 Text never sets the width of the tab: the model name is cut with an ellipsis
-and the figures take as many to a line as fit, four at most.
+and the figures take as many to a line as fit, four at most. The device list
+is as wide as the widest text it has shown in the font in use, and only grows. A temperature graph runs
+from 20 to 100 °C: nothing that runs is colder than the room.
 
 ### GPU
 
@@ -216,7 +218,11 @@ the app saves itself: window size, columns, sort, last tab, toggles.
 - `[general]` `refresh=1000` (ms)
 - `[theme]` `name=catppuccin-mocha` (default) or `system` (platform theme)
 - `[font]` `family=` and `size=` (points) for the whole window; unset, the
-  platform's font. No widget sets a font of its own, only a size relative to it
+  platform's font. No widget sets a font of its own, only a size relative to it:
+  the page title 1.6, a figure 1.2, and what annotates (captions in graphs,
+  scale lines, values in the device list) 0.9, the one `SmallText`. The font
+  is held against the platform theme: qt6ct sets its own on the application
+  after start
 - `[colors]` overrides single colours of the theme
 - Comments in the ini start with `;`. QSettings reads a `#` line as a key
 

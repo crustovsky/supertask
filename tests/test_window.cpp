@@ -561,6 +561,22 @@ private slots:
         QCOMPARE(window.windowTitle(), QStringLiteral("supertask"));
         qunsetenv("SUPERTASK_HELPER");
     }
+
+    // Last: the theme and its font stay on the application from here on.
+    void theFontOfTheConfigOutlastsThePlatformThemes()
+    {
+        Config config;
+        config.fontSize = 9.5;
+        QVERIFY(theme::apply(config).isEmpty());
+        QCOMPARE(QApplication::font().pointSizeF(), 9.5);
+        // What qt6ct does once the event loop runs, and on every change of
+        // its settings: its own font, over the config's.
+        QFont platform = QApplication::font();
+        platform.setPointSizeF(12);
+        QApplication::setFont(platform);
+        QCOMPARE(QApplication::font().pointSizeF(), 12.0);
+        QTRY_COMPARE(QApplication::font().pointSizeF(), 9.5);
+    }
 };
 
 QTEST_MAIN(TestWindow)

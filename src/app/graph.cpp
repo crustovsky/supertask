@@ -3,6 +3,7 @@
 #include <QPainter>
 #include <QPainterPath>
 
+#include <algorithm>
 #include <cmath>
 
 Graph::Graph(theme::Color color, QWidget* parent)
@@ -81,7 +82,7 @@ void Graph::paintEvent(QPaintEvent*)
         const int count = history.size();
         for (int i = 0; i < count; ++i) {
             const qreal x = area.right() - step * (count - 1 - i);
-            const qreal y = area.bottom() - area.height() * std::min(1.0, history.at(i) / topValue);
+            const qreal y = area.bottom() - area.height() * std::clamp((history.at(i) - m_bottom) / (topValue - m_bottom), 0.0, 1.0);
             i == 0 ? p.moveTo(x, y) : p.lineTo(x, y);
         }
         return p;
@@ -104,10 +105,10 @@ void Graph::paintEvent(QPaintEvent*)
     painter.setRenderHint(QPainter::Antialiasing, false);
     if (!m_caption.isEmpty()) {
         painter.setPen(theme::color(theme::Dim));
-        // A little smaller than the text around the graph, and cut where
+        // Smaller than the figures around the graph, and cut where
         // the graph ends: a caption never runs into its neighbour.
         QFont small = font();
-        small.setPointSizeF(small.pointSizeF() * 0.85);
+        small.setPointSizeF(small.pointSizeF() * SmallText);
         painter.setFont(small);
         const QRectF room = area.adjusted(6, 3, -6, -3);
         painter.drawText(room, Qt::AlignLeft | Qt::AlignTop,
