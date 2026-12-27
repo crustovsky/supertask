@@ -483,7 +483,7 @@ void PerformanceTab::showTemperatures()
 {
     m_title->setText(QStringLiteral("Temperatures"));
     m_subtitle->clear();
-    m_scale->setText(QStringLiteral("Each sensor  100 °C"));
+    m_scale->setText(QStringLiteral("Every graph runs from 0 to 100 °C"));
     // A graph for each sensor, its reading first in the caption: what is
     // cut in a narrow graph is the end of the name. One that was not read
     // this time (its device sleeps) keeps its past and says so.
