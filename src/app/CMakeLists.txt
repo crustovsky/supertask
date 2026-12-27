@@ -13,6 +13,7 @@ qt_add_library(supertask_app STATIC
   navrail.cpp
   processestab.cpp
   graph.cpp
+  performancepages.cpp
   performancetab.cpp
   servicebus.cpp
   servicestab.cpp

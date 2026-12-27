@@ -178,9 +178,9 @@ private slots:
         QCOMPARE(temps, expected);
         PerfHistory heat;
         heat.push(first);
-        QCOMPARE(heat.hottest.size(), 0); // a sample without sensors is not a 0 degree point
+        QVERIFY(heat.temps.empty()); // a sample without sensors is not a 0 degree point
         heat.push(second);
-        QCOMPARE(heat.hottest.at(0), 45.125);
+        QCOMPARE(heat.temps.at(QStringLiteral("CPU Tctl")).at(0), 45.125);
         QCOMPARE(heat.temps.at(QStringLiteral("GPU")).at(0), 43.0);
 
         // Counters that went back (a device reset) give a blank, not a huge number.

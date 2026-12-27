@@ -11,6 +11,7 @@
 #include <QAction>
 #include <QFile>
 #include <QLabel>
+#include <QMenu>
 #include <QProcess>
 #include <QSettings>
 #include <QSignalSpy>
@@ -223,6 +224,40 @@ private slots:
         QVERIFY2(!all.contains(QStringLiteral("99")), qPrintable(all));  // the sleeping GPU's sensor
         QCOMPARE(history.temps.size(), size_t(6));
         QCOMPARE(history.temps.at(QStringLiteral("CPU Tctl")).size(), 3);
+
+        // The menu lists every sensor. One switched off leaves the page and
+        // the list, which then names the next hottest; the choice is saved
+        // and comes back with the next start.
+        auto* menu = temps->findChild<QMenu*>(QStringLiteral("sensors"));
+        emit menu->aboutToShow();
+        QCOMPARE(menu->actions().size(), 6);
+        const auto action = [&](const QString& name) {
+            const QList<QAction*> actions = menu->actions();
+            return *std::ranges::find(actions, name, &QAction::text);
+        };
+        QVERIFY(action(QStringLiteral("CPU Tctl"))->isChecked());
+        action(QStringLiteral("CPU Tctl"))->trigger();
+        all = labels(*temps);
+        QVERIFY2(!all.contains(QStringLiteral("CPU Tctl")), qPrintable(all));
+        QVERIFY2(all.contains(QStringLiteral("44 °C  Wi-Fi")), qPrintable(all));
+        {
+            QSettings state(dir.filePath("state.ini"), QSettings::IniFormat);
+            temps->saveState(state);
+        }
+        const auto again = open("temps");
+        all = labels(*again);
+        QVERIFY2(all.contains(QStringLiteral("44 °C  Wi-Fi")), qPrintable(all));
+        menu = again->findChild<QMenu*>(QStringLiteral("sensors"));
+        emit menu->aboutToShow();
+        QVERIFY(!action(QStringLiteral("CPU Tctl"))->isChecked());
+        // Every one of them off: the page says so, the entry stays.
+        for (QAction* each : menu->actions())
+            each->setChecked(false);
+        all = labels(*again);
+        QVERIFY2(all.contains(QStringLiteral("Every sensor is switched off")), qPrintable(all));
+        QVERIFY2(all.contains(QStringLiteral("Temperatures")), qPrintable(all));
+        action(QStringLiteral("CPU Tctl"))->setChecked(true);
+        QVERIFY2(labels(*again).contains(QStringLiteral("45 °C  CPU Tctl")), qPrintable(labels(*again)));
 
         // The encoding process exits: its engine is idle from then on, not
         // stopped at 57%.

@@ -59,6 +59,7 @@ private:
     void showGpu(const QString& name);
     void showNpu(const QString& name);
     void showTemperatures();
+    void fillSensorMenu();
     // The figures below the graphs, as names and values.
     void setStats(const QList<QPair<QString, QString>>& pairs);
     void layoutStats();
@@ -83,6 +84,8 @@ private:
     QToolButton* m_coreToggle; // names the choice and opens m_graphMenu
     QMenu* m_graphMenu;
     bool m_perCore = true;
+    QMenu* m_sensorMenu;
+    QStringList m_hiddenSensors; // by name; a sensor not yet seen is on
     QLabel* m_stats;
     QList<QPair<QString, QString>> m_statPairs;
 };

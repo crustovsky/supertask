@@ -55,16 +55,6 @@ protected:
     }
 };
 
-QString degrees(const std::optional<double>& value)
-{
-    return value ? QStringLiteral("%1 °C").arg(std::lround(*value)) : QString();
-}
-
-QString orBlank(const std::optional<double>& value, QString (*show)(double))
-{
-    return value ? show(*value) : QString();
-}
-
 } // namespace
 
 PerformanceTab::PerformanceTab(core::PerfHistory* history, int refreshMs, QSettings& state, QWidget* parent)
@@ -105,8 +95,12 @@ PerformanceTab::PerformanceTab(core::PerfHistory* history, int refreshMs, QSetti
         choice->addAction(action);
         connect(action, &QAction::triggered, this, [this, cores] { setPerCore(cores); });
     }
+    // The sensors of the Temperatures page, each to switch on or off.
+    m_sensorMenu = new QMenu(this);
+    m_sensorMenu->setObjectName(QStringLiteral("sensors"));
+    connect(m_sensorMenu, &QMenu::aboutToShow, this, &PerformanceTab::fillSensorMenu);
+    m_hiddenSensors = state.value(QStringLiteral("performance/hiddenSensors")).toStringList();
     m_coreToggle = new QToolButton(this);
-    m_coreToggle->setMenu(m_graphMenu);
     m_coreToggle->setPopupMode(QToolButton::InstantPopup);
     m_coreToggle->setAutoRaise(true);
     m_coreToggle->setToolTip(QStringLiteral("Change what the graph shows. Also on a right-click of the graph."));
@@ -174,6 +168,7 @@ void PerformanceTab::saveState(QSettings& state) const
 {
     state.setValue(QStringLiteral("performance/device"), m_selected);
     state.setValue(QStringLiteral("performance/cores"), m_perCore);
+    state.setValue(QStringLiteral("performance/hiddenSensors"), m_hiddenSensors);
 }
 
 std::vector<PerformanceTab::Device> PerformanceTab::devices() const
@@ -181,7 +176,7 @@ std::vector<PerformanceTab::Device> PerformanceTab::devices() const
     const core::Performance& now = m_history->latest;
     std::vector<Device> list;
     list.push_back({QStringLiteral("cpu"), QStringLiteral("CPU"), theme::GraphCpu, &m_history->cpu,
-                    orBlank(now.cpu.usage, format::percent)});
+                    format::orBlank(now.cpu.usage, format::percent)});
     QString memory;
     if (const auto& m = now.memory.info)
         memory = QStringLiteral("%1 of %2").arg(format::bytes(m->total - m->available), format::bytes(m->total));
@@ -190,7 +185,7 @@ std::vector<PerformanceTab::Device> PerformanceTab::devices() const
         const auto it = m_history->disks.find(disk.name);
         if (it != m_history->disks.end())
             list.push_back({QStringLiteral("disk:") + disk.name, QStringLiteral("Disk (%1)").arg(disk.name),
-                            theme::GraphDisk, &it->second.active, orBlank(disk.active, format::percent)});
+                            theme::GraphDisk, &it->second.active, format::orBlank(disk.active, format::percent)});
     }
     for (const core::NetState& net : now.nets) {
         const auto it = m_history->nets.find(net.name);
@@ -209,7 +204,7 @@ std::vector<PerformanceTab::Device> PerformanceTab::devices() const
             continue;
         const QString title = now.gpus.size() > 1 ? QStringLiteral("GPU %1").arg(i) : QStringLiteral("GPU");
         list.push_back({QStringLiteral("gpu:") + gpu.name, title, theme::GraphGpu, &it->second.busy,
-                        gpu.sleeping ? QStringLiteral("Sleeping") : orBlank(gpu.busy, format::percent)});
+                        gpu.sleeping ? QStringLiteral("Sleeping") : format::orBlank(gpu.busy, format::percent)});
     }
     for (const core::NpuState& npu : now.npus) {
         const auto it = m_history->npus.find(npu.name);
@@ -223,11 +218,20 @@ std::vector<PerformanceTab::Device> PerformanceTab::devices() const
         list.push_back({QStringLiteral("npu:") + npu.name, QStringLiteral("NPU"), theme::GraphGpu,
                         usage ? &it->second.usage : &it->second.memory, value, usage ? 100.0 : 0.0, 64.0 * 1024 * 1024});
     }
-    // One entry for every sensor: it follows the hottest and names it, in
-    // no more room than the list has.
-    if (const auto hottest = std::ranges::max_element(now.temps, {}, &core::TempState::celsius); hottest != now.temps.end())
-        list.push_back({QStringLiteral("temps"), QStringLiteral("Temperatures"), theme::GraphTemperature, &m_history->hottest,
-                        fontMetrics().elidedText(QStringLiteral("%1  %2").arg(degrees(hottest->celsius), hottest->name), Qt::ElideRight, 130)});
+    // One entry for every sensor: it follows the hottest that is switched
+    // on and names it, in no more room than the list has.
+    if (!now.temps.empty()) {
+        const core::TempState* hottest = nullptr;
+        for (const core::TempState& temp : now.temps)
+            if (!m_hiddenSensors.contains(temp.name) && (!hottest || temp.celsius > hottest->celsius))
+                hottest = &temp;
+        const auto past = hottest ? m_history->temps.find(hottest->name) : m_history->temps.end();
+        QString value;
+        if (hottest)
+            value = fontMetrics().elidedText(QStringLiteral("%1  %2").arg(format::degrees(hottest->celsius), hottest->name), Qt::ElideRight, 130);
+        list.push_back({QStringLiteral("temps"), QStringLiteral("Temperatures"), theme::GraphTemperature,
+                        past != m_history->temps.end() ? &past->second : nullptr, value});
+    }
     return list;
 }
 
@@ -362,9 +366,9 @@ void PerformanceTab::showGrid(const std::vector<std::pair<QString, const core::H
         qDeleteAll(m_coreGraphs);
         m_coreGraphs.clear();
         m_gridCaptions = captions;
-        // Engines and sensors stand side by side, four to a line at most
-        // and the lines even; cores fill a block.
-        const int count = int(graphs.size()), lines = (count + 3) / 4;
+        // Engines and sensors stand side by side, three to a line at most
+        // and the lines even, so a caption has room; cores fill a block.
+        const int count = int(graphs.size()), lines = (count + 2) / 3;
         const int columns = captions ? (count + lines - 1) / std::max(1, lines)
                                      : std::max(1, int(std::ceil(std::sqrt(double(count) * 1.6))));
         for (size_t i = 0; i < graphs.size(); ++i) {
@@ -387,6 +391,8 @@ void PerformanceTab::showGraphMenu(const QPoint& globalAt)
 {
     if (m_shown == QLatin1String("cpu"))
         m_graphMenu->exec(globalAt);
+    else if (m_shown == QLatin1String("temps"))
+        m_sensorMenu->exec(globalAt);
 }
 
 void PerformanceTab::setPerCore(bool perCore)
@@ -395,107 +401,7 @@ void PerformanceTab::setPerCore(bool perCore)
     const QList<QAction*> choices = m_graphMenu->actions();
     choices.at(0)->setChecked(!perCore);
     choices.at(1)->setChecked(perCore);
-    m_coreToggle->setText(choices.at(perCore ? 1 : 0)->text());
     showDetail();
-}
-
-void PerformanceTab::showGpu(const QString& name)
-{
-    const core::Performance& now = m_history->latest;
-    const auto history = m_history->gpus.find(name);
-    for (const core::GpuState& g : now.gpus) {
-        if (g.name != name)
-            continue;
-        const qsizetype index = &g - now.gpus.data();
-        m_title->setText(now.gpus.size() > 1 ? QStringLiteral("GPU %1").arg(index) : QStringLiteral("GPU"));
-        m_subtitle->setText(g.model.isEmpty() ? g.driver : g.model);
-        if (history != m_history->gpus.end()) {
-            m_graph->setSeries(&history->second.busy);
-            std::vector<std::pair<QString, const core::History*>> engines;
-            if (!g.sleeping)
-                for (const auto& [engine, past] : history->second.engines)
-                    engines.emplace_back(engine, &past);
-            showGrid(engines, theme::GraphGpu, true);
-        }
-        if (g.sleeping) {
-            // Asking a sleeping GPU anything wakes it, so nothing is asked.
-            m_scale->setText(QStringLiteral("Sleeping"));
-            setStats({{QStringLiteral("State"), QStringLiteral("Sleeping")}, {QStringLiteral("Driver"), g.driver}});
-            return;
-        }
-        auto of = [](const std::optional<quint64>& used, const std::optional<quint64>& total) {
-            return used && total ? QStringLiteral("%1 of %2").arg(format::bytes(*used), format::bytes(*total)) : QString();
-        };
-        QString watts, clock;
-        if (const std::optional<double> power = g.watts)
-            watts = QStringLiteral("%1 W").arg(*power, 0, 'f', 1);
-        if (const std::optional<double> mhz = g.mhz)
-            clock = QStringLiteral("%1 MHz").arg(std::lround(*mhz));
-        m_scale->setText(QStringLiteral("% utilisation, and below it each engine  100%"));
-        setStats({{QStringLiteral("Utilisation"), orBlank(g.busy, format::percent)},
-                                {QStringLiteral("Dedicated memory"), of(g.vramUsed, g.vramTotal)},
-                                {QStringLiteral("Shared memory"), of(g.sharedUsed, g.sharedTotal)},
-                                {QStringLiteral("Temperature"), degrees(g.temperature)},
-                                {QStringLiteral("Power"), watts},
-                                {QStringLiteral("Clock"), clock},
-                                {QStringLiteral("Driver"), g.driver}});
-    }
-}
-
-void PerformanceTab::showNpu(const QString& name)
-{
-    const core::Performance& now = m_history->latest;
-    const auto history = m_history->npus.find(name);
-    for (const core::NpuState& n : now.npus) {
-        if (n.name != name)
-            continue;
-        m_title->setText(QStringLiteral("NPU"));
-        m_subtitle->setText(n.model);
-        // Utilisation where there is a figure for it (the SMU's on an AMD
-        // APU, or a driver's engine time); otherwise the memory held.
-        const bool usage = history != m_history->npus.end() && history->second.usage.size() > 0;
-        if (history != m_history->npus.end()) {
-            // Memory comes in powers of two; so does the top of its graph.
-            double top = 64.0 * 1024 * 1024;
-            while (top < history->second.memory.max())
-                top *= 2;
-            m_graph->setTop(usage ? 100 : top);
-            m_graph->setSeries(usage ? &history->second.usage : &history->second.memory);
-        }
-        m_scale->setText(usage ? QStringLiteral("% utilisation  100%")
-                               : QStringLiteral("Memory held by its clients  %1").arg(format::bytes(quint64(m_graph->top()))));
-        QString held, watts, clock;
-        if (const std::optional<quint64> memory = n.memory)
-            held = format::bytes(*memory);
-        if (const std::optional<double> power = n.watts)
-            watts = QStringLiteral("%1 W").arg(*power, 0, 'f', 1);
-        if (const std::optional<double> mhz = n.mhz)
-            clock = QStringLiteral("%1 MHz").arg(std::lround(*mhz));
-        setStats({{QStringLiteral("State"), n.sleeping ? QStringLiteral("Sleeping") : QStringLiteral("Active")},
-                                {QStringLiteral("Utilisation"), orBlank(n.usage, format::percent)},
-                                {QStringLiteral("Memory in use"), held},
-                                {QStringLiteral("Power"), watts},
-                                {QStringLiteral("Clock"), clock}});
-    }
-}
-
-void PerformanceTab::showTemperatures()
-{
-    m_title->setText(QStringLiteral("Temperatures"));
-    m_subtitle->clear();
-    m_scale->setText(QStringLiteral("Every graph runs from 0 to 100 °C"));
-    // A graph for each sensor, its reading first in the caption: what is
-    // cut in a narrow graph is the end of the name. One that was not read
-    // this time (its device sleeps) keeps its past and says so.
-    std::vector<std::pair<QString, const core::History*>> sensors;
-    for (const auto& [name, past] : m_history->temps) {
-        const auto& now = m_history->latest.temps;
-        const auto read = std::ranges::find(now, name, &core::TempState::name);
-        sensors.emplace_back(QStringLiteral("%1  %2").arg(read != now.end() ? degrees(read->celsius) : QStringLiteral("Sleeping"), name),
-                             &past);
-    }
-    showGrid(sensors, theme::GraphTemperature, true);
-    setStats({});
 }
 
 void PerformanceTab::showDetail()
@@ -508,7 +414,10 @@ void PerformanceTab::showDetail()
     const bool npu = m_shown.startsWith(QLatin1String("npu:"));
     const bool temps = m_shown == QLatin1String("temps");
     const QString name = m_shown.section(QLatin1Char(':'), 1, -1); // a PCI address has colons of its own
-    m_coreToggle->setVisible(cpu);
+    // The button above the graph: what the CPU graph shows, or which sensors.
+    m_coreToggle->setVisible(cpu || temps);
+    m_coreToggle->setMenu(temps ? m_sensorMenu : m_graphMenu);
+    m_coreToggle->setText(temps ? QStringLiteral("Sensors") : m_graphMenu->actions().at(m_perCore ? 1 : 0)->text());
     std::vector<std::pair<QString, const core::History*>> cores;
     if (cpu && m_perCore)
         for (size_t i = 0; i < m_history->cores.size(); ++i)
@@ -529,9 +438,9 @@ void PerformanceTab::showDetail()
         m_scale->setText(QStringLiteral("% utilisation  100%"));
         m_graph->setSeries(&m_history->cpu);
         setStats({
-            {QStringLiteral("Utilisation"), orBlank(c.usage, format::percent)},
+            {QStringLiteral("Utilisation"), format::orBlank(c.usage, format::percent)},
             {QStringLiteral("Speed"), c.mhz ? QStringLiteral("%1 GHz").arg(*c.mhz / 1000.0, 0, 'f', 2) : QString()},
-            {QStringLiteral("Temperature"), degrees(c.temperature)},
+            {QStringLiteral("Temperature"), format::degrees(c.temperature)},
             {QStringLiteral("Logical processors"), c.cores.empty() ? QString() : QString::number(c.cores.size())},
             {QStringLiteral("Load (1, 5, 15 min)"),
              c.load ? QStringLiteral("%1  %2  %3").arg(c.load->one, 0, 'f', 2).arg(c.load->five, 0, 'f', 2).arg(c.load->fifteen, 0, 'f', 2)
@@ -577,10 +486,10 @@ void PerformanceTab::showDetail()
             if (d.name != name)
                 continue;
             m_subtitle->setText(d.model);
-            setStats({{QStringLiteral("Active time"), orBlank(d.active, format::percent)},
-                                    {QStringLiteral("Read"), orBlank(d.read, format::byteRate)},
-                                    {QStringLiteral("Write"), orBlank(d.write, format::byteRate)},
-                                    {QStringLiteral("Temperature"), degrees(d.temperature)},
+            setStats({{QStringLiteral("Active time"), format::orBlank(d.active, format::percent)},
+                                    {QStringLiteral("Read"), format::orBlank(d.read, format::byteRate)},
+                                    {QStringLiteral("Write"), format::orBlank(d.write, format::byteRate)},
+                                    {QStringLiteral("Temperature"), format::degrees(d.temperature)},
                                     {QStringLiteral("Capacity"), d.size ? format::bytes(d.size) : QString()}});
         }
     } else if (net) {
@@ -594,8 +503,8 @@ void PerformanceTab::showDetail()
             if (n.name != name)
                 continue;
             m_subtitle->setText(n.state == QLatin1String("unknown") ? QString() : n.state);
-            setStats({{QStringLiteral("Receive"), orBlank(n.receive, format::bitRate)},
-                                    {QStringLiteral("Send"), orBlank(n.send, format::bitRate)},
+            setStats({{QStringLiteral("Receive"), format::orBlank(n.receive, format::bitRate)},
+                                    {QStringLiteral("Send"), format::orBlank(n.send, format::bitRate)},
                                     {QStringLiteral("Link speed"), n.mbps ? QStringLiteral("%1 Mbps").arg(*n.mbps) : QString()}});
         }
     }

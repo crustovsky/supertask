@@ -148,6 +148,8 @@ A list on the left with small graphs, the selected device large on the right.
 - **Temperatures:** every hwmon sensor, a graph each, named by what its chip
   is and the sensor's label ("CPU Tctl" for k10temp's); an unknown chip keeps
   its driver's name. The list shows the hottest and names it
+  Each can be switched off, from the Sensors button or a right-click of the
+  page; `state.ini` remembers which. One switched off is still read
 
 Temperatures come from hwmon (NVML for Nvidia). A sensor whose device is
 runtime suspended is not read.
