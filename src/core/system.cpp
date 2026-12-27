@@ -378,6 +378,25 @@ Performance SystemSampler::sample(qint64 now, bool detail)
     return out;
 }
 
+namespace {
+
+// What a chip is, where its name does not say: "k10temp" is the CPU. One
+// that is not known keeps the name its driver gave it.
+QByteArray chipTitle(const QByteArray& name)
+{
+    static constexpr std::pair<const char*, const char*> known[] = {
+        {"k10temp", "CPU"}, {"zenpower", "CPU"}, {"coretemp", "CPU"}, {"cpu_thermal", "CPU"},
+        {"amdgpu", "GPU"},  {"radeon", "GPU"},   {"nouveau", "GPU"},  {"i915", "GPU"},
+        {"xe", "GPU"},      {"nvme", "NVMe"},    {"acpitz", "ACPI"},  {"iwlwifi", "Wi-Fi"},
+    };
+    for (const auto& [chip, title] : known)
+        if (name == chip || name.startsWith(QByteArray(chip) + '_'))
+            return title;
+    return name.contains("_phy") ? QByteArray("Wi-Fi") : name; // mt7921_phy0, ath11k_phy0
+}
+
+} // namespace
+
 void SystemSampler::findSensors()
 {
     m_hwmonScanned = true;
@@ -392,7 +411,7 @@ void SystemSampler::findSensors()
         for (const QString& input : inputs) {
             const QByteArray path = base + '/' + input.toUtf8();
             const QByteArray label = read(path.chopped(5) + "label").trimmed(); // temp1_input, temp1_label
-            QString title = QString::fromUtf8(label.isEmpty() ? name : name + ' ' + label);
+            QString title = QString::fromUtf8(label.isEmpty() ? chipTitle(name) : chipTitle(name) + ' ' + label);
             // Two drives are both "nvme Composite": the second says which it is.
             const auto taken = [&](const Sensor& s) { return s.name == title; };
             if (std::ranges::any_of(m_sensors, taken))

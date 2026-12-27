@@ -145,8 +145,9 @@ A list on the left with small graphs, the selected device large on the right.
 - **GPU:** one graph per engine, VRAM, power, temperature
 - **NPU:** usage, power, clock and memory where there is a figure for them;
   hidden without an NPU
-- **Temperatures:** every hwmon sensor, a graph each, named by chip and label
-  as `sensors` names them. The list shows the hottest
+- **Temperatures:** every hwmon sensor, a graph each, named by what its chip
+  is and the sensor's label ("CPU Tctl" for k10temp's); an unknown chip keeps
+  its driver's name. The list shows the hottest and names it
 
 Temperatures come from hwmon (NVML for Nvidia). A sensor whose device is
 runtime suspended is not read.

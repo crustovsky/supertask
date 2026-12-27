@@ -219,10 +219,10 @@ private slots:
         const auto temps = open("temps");
         QCOMPARE(temps->findChild<QLabel*>(QStringLiteral("title"))->text(), QStringLiteral("Temperatures"));
         all = labels(*temps);
-        QVERIFY2(all.contains(QStringLiteral("45 °C")), qPrintable(all)); // k10temp, on the card
+        QVERIFY2(all.contains(QStringLiteral("45 °C  CPU Tctl")), qPrintable(all)); // the hottest, on the list
         QVERIFY2(!all.contains(QStringLiteral("99")), qPrintable(all));  // the sleeping GPU's sensor
-        QCOMPARE(history.temps.size(), size_t(5));
-        QCOMPARE(history.temps.at(QStringLiteral("k10temp Tctl")).size(), 3);
+        QCOMPARE(history.temps.size(), size_t(6));
+        QCOMPARE(history.temps.at(QStringLiteral("CPU Tctl")).size(), 3);
 
         // The encoding process exits: its engine is idle from then on, not
         // stopped at 57%.

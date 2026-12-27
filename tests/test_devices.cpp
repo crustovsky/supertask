@@ -163,24 +163,25 @@ private slots:
         QVERIFY(!wlan.mbps); // wifi reports -1
         QCOMPARE(*second.nets[1].receive, 0.0);
 
-        // Every sensor that can be read, named by chip and label. Not the
+        // Every sensor that can be read, named by what its chip is. Not the
         // one that says "junk", and not the sleeping GPU's, which says 99.
         QVERIFY(first.temps.empty()); // /sys is not read without detail
         std::vector<std::pair<QString, double>> temps;
         for (const TempState& temp : second.temps)
             temps.emplace_back(temp.name, temp.celsius);
-        const std::vector<std::pair<QString, double>> expected{{QStringLiteral("acpitz"), 20.0},
-                                                               {QStringLiteral("nvme Composite"), 32.0},
-                                                               {QStringLiteral("amdgpu"), 43.0},
-                                                               {QStringLiteral("k10temp Tctl"), 45.125},
-                                                               {QStringLiteral("nvme Composite (hwmon9)"), 31.0}};
+        const std::vector<std::pair<QString, double>> expected{{QStringLiteral("ACPI"), 20.0},
+                                                               {QStringLiteral("NVMe Composite"), 32.0},
+                                                               {QStringLiteral("GPU"), 43.0},
+                                                               {QStringLiteral("CPU Tctl"), 45.125},
+                                                               {QStringLiteral("Wi-Fi"), 44.0}, // mt7921_phy0
+                                                               {QStringLiteral("NVMe Composite (hwmon9)"), 31.0}};
         QCOMPARE(temps, expected);
         PerfHistory heat;
         heat.push(first);
         QCOMPARE(heat.hottest.size(), 0); // a sample without sensors is not a 0 degree point
         heat.push(second);
         QCOMPARE(heat.hottest.at(0), 45.125);
-        QCOMPARE(heat.temps.at(QStringLiteral("amdgpu")).at(0), 43.0);
+        QCOMPARE(heat.temps.at(QStringLiteral("GPU")).at(0), 43.0);
 
         // Counters that went back (a device reset) give a blank, not a huge number.
         sampler.setRoots(FIXTURES "/proc-a", FIXTURES "/sys");

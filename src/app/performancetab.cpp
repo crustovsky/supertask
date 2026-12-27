@@ -223,10 +223,11 @@ std::vector<PerformanceTab::Device> PerformanceTab::devices() const
         list.push_back({QStringLiteral("npu:") + npu.name, QStringLiteral("NPU"), theme::GraphGpu,
                         usage ? &it->second.usage : &it->second.memory, value, usage ? 100.0 : 0.0, 64.0 * 1024 * 1024});
     }
-    // One entry for every sensor: its small graph follows the hottest.
+    // One entry for every sensor: it follows the hottest and names it, in
+    // no more room than the list has.
     if (const auto hottest = std::ranges::max_element(now.temps, {}, &core::TempState::celsius); hottest != now.temps.end())
-        list.push_back({QStringLiteral("temps"), QStringLiteral("Temperatures"), theme::GraphTemperature,
-                        &m_history->hottest, degrees(hottest->celsius)});
+        list.push_back({QStringLiteral("temps"), QStringLiteral("Temperatures"), theme::GraphTemperature, &m_history->hottest,
+                        fontMetrics().elidedText(QStringLiteral("%1  %2").arg(degrees(hottest->celsius), hottest->name), Qt::ElideRight, 130)});
     return list;
 }
 
@@ -377,7 +378,7 @@ void PerformanceTab::showGrid(const std::vector<std::pair<QString, const core::H
     for (size_t i = 0; i < graphs.size(); ++i) {
         m_coreGraphs[i]->setColor(color);
         m_coreGraphs[i]->setSeries(graphs[i].second);
-        m_coreGraphs[i]->setToolTip(captions ? QString() : graphs[i].first); // a caption says it already
+        m_coreGraphs[i]->setToolTip(QStringLiteral("<qt>%1</qt>").arg(graphs[i].first.toHtmlEscaped()));
         m_coreGraphs[i]->setCaption(captions ? graphs[i].first : QString());
     }
 }
@@ -483,13 +484,14 @@ void PerformanceTab::showTemperatures()
     m_title->setText(QStringLiteral("Temperatures"));
     m_subtitle->clear();
     m_scale->setText(QStringLiteral("Each sensor  100 °C"));
-    // A graph for each sensor, its reading in the caption. One that was
-    // not read this time (its device sleeps) keeps its past and says so.
+    // A graph for each sensor, its reading first in the caption: what is
+    // cut in a narrow graph is the end of the name. One that was not read
+    // this time (its device sleeps) keeps its past and says so.
     std::vector<std::pair<QString, const core::History*>> sensors;
     for (const auto& [name, past] : m_history->temps) {
         const auto& now = m_history->latest.temps;
         const auto read = std::ranges::find(now, name, &core::TempState::name);
-        sensors.emplace_back(QStringLiteral("%1  %2").arg(name, read != now.end() ? degrees(read->celsius) : QStringLiteral("Sleeping")),
+        sensors.emplace_back(QStringLiteral("%1  %2").arg(read != now.end() ? degrees(read->celsius) : QStringLiteral("Sleeping"), name),
                              &past);
     }
     showGrid(sensors, theme::GraphTemperature, true);

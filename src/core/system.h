@@ -95,8 +95,8 @@ struct NetState {
     QString state;
 };
 
-// One hwmon sensor, named as the kernel names it: the chip, then the
-// sensor's label where it has one ("k10temp Tctl").
+// One hwmon sensor, named by what its chip is, then the sensor's label
+// where it has one: "CPU Tctl" for k10temp's, "NVMe Composite".
 struct TempState {
     QString name;
     double celsius = 0;

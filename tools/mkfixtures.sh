@@ -139,6 +139,8 @@ put class/hwmon/hwmon5/temp2_input junk
 put class/hwmon/hwmon9/name nvme
 put class/hwmon/hwmon9/temp1_input 31000
 put class/hwmon/hwmon9/temp1_label Composite
+put class/hwmon/hwmon8/name mt7921_phy0
+put class/hwmon/hwmon8/temp1_input 44000
 put class/hwmon/hwmon10/name nvme
 put class/hwmon/hwmon10/temp1_input 32000
 put class/hwmon/hwmon10/temp1_label Composite
