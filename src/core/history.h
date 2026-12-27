@@ -61,6 +61,8 @@ struct PerfHistory {
     std::map<QString, NetHistory> nets;
     std::map<QString, GpuHistory> gpus; // by PCI address
     std::map<QString, NpuHistory> npus;
+    std::map<QString, History> temps; // degrees Celsius, by sensor
+    History hottest;
     Performance latest;
 
     // The past of a drive or an interface that is gone is dropped. Not by
@@ -122,6 +124,13 @@ struct PerfHistory {
             if (npu.memory)
                 h.memory.push(double(*npu.memory));
         }
+        double hot = 0;
+        for (const TempState& temp : now.temps) {
+            temps[temp.name].push(temp.celsius);
+            hot = std::max(hot, temp.celsius);
+        }
+        if (!now.temps.empty())
+            hottest.push(hot);
         for (const NetState& net : now.nets) {
             NetHistory& h = nets[net.name];
             if (net.receive)

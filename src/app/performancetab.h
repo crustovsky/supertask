@@ -33,7 +33,7 @@ protected:
 
 private:
     struct Device {
-        QString id; // "cpu", "memory", "disk:nvme0n1", "net:wlan0"
+        QString id; // "cpu", "memory", "disk:nvme0n1", "net:wlan0", "temps"
         QString title;
         theme::Color color;
         const core::History* history;
@@ -52,12 +52,13 @@ private:
     void rebuildCards(const std::vector<Device>& devices);
     void showDetail();
     // A grid of small graphs below or in place of the large one: the
-    // cores of the CPU, the engines of a GPU.
-    void showGrid(const std::vector<std::pair<QString, const core::History*>>& graphs, bool captions);
+    // cores of the CPU, the engines of a GPU, the temperature sensors.
+    void showGrid(const std::vector<std::pair<QString, const core::History*>>& graphs, theme::Color color, bool captions);
     void showGraphMenu(const QPoint& globalAt);
     void setPerCore(bool perCore);
     void showGpu(const QString& name);
     void showNpu(const QString& name);
+    void showTemperatures();
     // The figures below the graphs, as names and values.
     void setStats(const QList<QPair<QString, QString>>& pairs);
     void layoutStats();

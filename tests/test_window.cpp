@@ -63,8 +63,9 @@ private slots:
         tab.show();
         QVERIFY(QTest::qWaitForWindowExposed(&tab));
         const auto cards = [&] { return tab.findChildren<QAbstractButton*>(Qt::FindChildrenRecursively).size(); };
-        // CPU, memory, one drive, two interfaces, two GPUs, an NPU, and the Cores toggle
-        QCOMPARE(cards(), 9);
+        // CPU, memory, one drive, two interfaces, two GPUs, an NPU, the
+        // temperatures, and the Cores toggle
+        QCOMPARE(cards(), 10);
         QCOMPARE(tab.findChild<QLabel*>(QStringLiteral("title"))->text(), QStringLiteral("Disk (nvme0n1)"));
 
         sampler.setRoots(FIXTURES "/proc-b", FIXTURES "/sys");
@@ -89,7 +90,7 @@ private slots:
         tab.refresh();
         QCOMPARE(history.disks.size(), size_t(0));
         tab.grab();
-        QCOMPARE(cards(), 8);
+        QCOMPARE(cards(), 9);
         QCOMPARE(tab.findChild<QLabel*>(QStringLiteral("title"))->text(), QStringLiteral("CPU"));
 
         QSettings saved(dir.filePath("saved.ini"), QSettings::IniFormat);
@@ -209,7 +210,19 @@ private slots:
         all = labels(*npu);
         QVERIFY2(all.contains(QStringLiteral("NPU Made Up")), qPrintable(all));
         QVERIFY2(all.contains(QStringLiteral("Sleeping")), qPrintable(all));
-        QVERIFY2(all.contains(QStringLiteral("Memory held by its clients")), qPrintable(all));
+        // The SMU's figure makes it a utilisation graph; the memory is a figure below.
+        QVERIFY2(all.contains(QStringLiteral("% utilisation")), qPrintable(all));
+        QVERIFY2(all.contains(QStringLiteral("64.0 MB")), qPrintable(all));
+        QCOMPARE(history.npus.at(QStringLiteral("0000:63:00.1")).usage.size(), 3);
+
+        // Every sensor on one page, the hottest on the list at the left.
+        const auto temps = open("temps");
+        QCOMPARE(temps->findChild<QLabel*>(QStringLiteral("title"))->text(), QStringLiteral("Temperatures"));
+        all = labels(*temps);
+        QVERIFY2(all.contains(QStringLiteral("45 °C")), qPrintable(all)); // k10temp, on the card
+        QVERIFY2(!all.contains(QStringLiteral("99")), qPrintable(all));  // the sleeping GPU's sensor
+        QCOMPARE(history.temps.size(), size_t(5));
+        QCOMPARE(history.temps.at(QStringLiteral("k10temp Tctl")).size(), 3);
 
         // The encoding process exits: its engine is idle from then on, not
         // stopped at 57%.

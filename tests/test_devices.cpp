@@ -163,6 +163,25 @@ private slots:
         QVERIFY(!wlan.mbps); // wifi reports -1
         QCOMPARE(*second.nets[1].receive, 0.0);
 
+        // Every sensor that can be read, named by chip and label. Not the
+        // one that says "junk", and not the sleeping GPU's, which says 99.
+        QVERIFY(first.temps.empty()); // /sys is not read without detail
+        std::vector<std::pair<QString, double>> temps;
+        for (const TempState& temp : second.temps)
+            temps.emplace_back(temp.name, temp.celsius);
+        const std::vector<std::pair<QString, double>> expected{{QStringLiteral("acpitz"), 20.0},
+                                                               {QStringLiteral("nvme Composite"), 32.0},
+                                                               {QStringLiteral("amdgpu"), 43.0},
+                                                               {QStringLiteral("k10temp Tctl"), 45.125},
+                                                               {QStringLiteral("nvme Composite (hwmon9)"), 31.0}};
+        QCOMPARE(temps, expected);
+        PerfHistory heat;
+        heat.push(first);
+        QCOMPARE(heat.hottest.size(), 0); // a sample without sensors is not a 0 degree point
+        heat.push(second);
+        QCOMPARE(heat.hottest.at(0), 45.125);
+        QCOMPARE(heat.temps.at(QStringLiteral("amdgpu")).at(0), 43.0);
+
         // Counters that went back (a device reset) give a blank, not a huge number.
         sampler.setRoots(FIXTURES "/proc-a", FIXTURES "/sys");
         const Performance back = sampler.sample(5'000'000'000, false);
@@ -452,6 +471,9 @@ private slots:
         QCOMPARE(now.npus[0].model, QStringLiteral("NPU Made Up"));
         QVERIFY(now.npus[0].sleeping);
         QVERIFY(!now.npus[0].memory);
+        // The awake GPU's metrics say 42% for the NPU. Asleep, it does nothing.
+        QCOMPARE(*now.npus[0].usage, 0.0);
+        QVERIFY(!now.npus[0].watts && !now.npus[0].mhz);
 
         // What the clients did, joined on by address.
         DrmDevice onGpu{"0000:62:00.0", false, true, {{"gfx", 30.0}, {"compute", 250.0}}, 0};
@@ -464,7 +486,7 @@ private slots:
         QCOMPARE(*now.gpus[1].busy, 100.0); // the busiest engine, not the driver's 14
         QVERIFY(!now.gpus[0].busy); // asleep is not 0% busy
         QCOMPARE(*now.npus[0].memory, quint64(64) << 20);
-        QVERIFY(!now.npus[0].usage); // this driver counts no engine time
+        QCOMPARE(*now.npus[0].usage, 0.0); // this driver counts no engine time: the SMU's figure stands
         // The driver's figure stands when it is the higher one.
         std::vector<GpuState> busy(1);
         busy[0].name = QStringLiteral("0000:62:00.0");
@@ -486,6 +508,75 @@ private slots:
 
         SystemSampler nothing("/nonexistent", "/nonexistent", "/nonexistent");
         QVERIFY(nothing.sample(1, true).gpus.empty() && nothing.sample(2, true).npus.empty());
+    }
+
+    void npuUsageComesFromTheGpusMetrics()
+    {
+        QFile file(FIXTURES "/sys/devices/pci0000:00/0000:62:00.0/gpu_metrics");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray metrics = file.readAll();
+        const auto parsed = parseGpuMetrics(metrics);
+        QVERIFY(parsed);
+        QCOMPARE(parsed->npuBusy, 42.0); // the busiest column
+        QCOMPARE(parsed->npuWatts, 1.25);
+        QCOMPARE(parsed->npuMhz, 1500.0);
+        QByteArray other = metrics;
+        other[2] = 2; // the layout of another format is another layout
+        QVERIFY(!parseGpuMetrics(other));
+        other = metrics;
+        other[3] = 1;
+        QVERIFY(!parseGpuMetrics(other));
+        other = metrics;
+        other[0] = 100; // says it is shorter than the struct
+        other[1] = 0;
+        QVERIFY(!parseGpuMetrics(other));
+        QVERIFY(!parseGpuMetrics(metrics.first(263)));
+        QVERIFY(!parseGpuMetrics(metrics.first(3)));
+        QVERIFY(!parseGpuMetrics(""));
+        other = metrics;
+        other[46] = char(200); // 200 in a percent
+        QCOMPARE(parseGpuMetrics(other)->npuBusy, 100.0);
+
+        // A machine whose NPU is awake: a GPU and an NPU, each behind a link
+        // as in /sys.
+        QTemporaryDir dir;
+        const QByteArray sys = dir.path().toUtf8();
+        auto write = [&](const QByteArray& path, const QByteArray& text) {
+            QFile out(QString::fromUtf8(sys + path));
+            return QDir().mkpath(QFileInfo(out).path()) && out.open(QIODevice::WriteOnly) && out.write(text) == text.size();
+        };
+        auto device = [&](const QByteArray& entry, const QByteArray& address, const QByteArray& driver) {
+            return QDir().mkpath(QString::fromUtf8(sys + "/class/" + entry)) && QDir().mkpath(QString::fromUtf8(sys + "/drivers/" + driver))
+                && QFile::link(QString::fromUtf8(sys + "/devices/" + address), QString::fromUtf8(sys + "/class/" + entry + "/device"))
+                && QFile::link(QString::fromUtf8(sys + "/drivers/" + driver), QString::fromUtf8(sys + "/devices/" + address + "/driver"));
+        };
+        QVERIFY(write("/devices/0000:62:00.0/gpu_metrics", metrics));
+        QVERIFY(write("/devices/0000:62:00.0/power/runtime_status", "active\n"));
+        QVERIFY(write("/devices/0000:63:00.1/power/runtime_status", "active\n"));
+        QVERIFY(device("drm/card1", "0000:62:00.0", "amdgpu"));
+        QVERIFY(device("accel/accel0", "0000:63:00.1", "amdxdna"));
+        DrmProbe probe(sys, "/nonexistent");
+        auto npu = [&] {
+            std::vector<GpuState> gpus;
+            std::vector<NpuState> npus;
+            probe.sample(gpus, npus);
+            return npus.size() == 1 ? npus[0] : NpuState{};
+        };
+        QCOMPARE(*npu().usage, 42.0);
+        QCOMPARE(*npu().watts, 1.25);
+        QCOMPARE(*npu().mhz, 1500.0);
+        QVERIFY(write("/devices/0000:63:00.1/power/runtime_status", "suspended\n"));
+        QCOMPARE(*npu().usage, 0.0);
+        QVERIFY(!npu().watts);
+        // A sleeping GPU is asked nothing, so nothing is known of the NPU.
+        QVERIFY(write("/devices/0000:62:00.0/power/runtime_status", "suspended\n"));
+        QVERIFY(!npu().usage);
+        // Another driver's NPU is not what an AMD SMU measures.
+        QVERIFY(write("/devices/0000:62:00.0/power/runtime_status", "active\n"));
+        QVERIFY(QFile::remove(QString::fromUtf8(sys + "/devices/0000:63:00.1/driver")));
+        QVERIFY(QFile::link(QString::fromUtf8(sys + "/drivers/amdgpu"), QString::fromUtf8(sys + "/devices/0000:63:00.1/driver")));
+        probe.setRoot(sys);
+        QVERIFY(!npu().usage);
     }
 };
 

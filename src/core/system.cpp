@@ -359,21 +359,47 @@ Performance SystemSampler::sample(qint64 now, bool detail)
     if (counted)
         out.cpu.mhz = khz / counted / 1000.0;
 
-    if (!m_hwmonScanned) {
-        m_hwmonScanned = true;
-        const QDir dir(QString::fromUtf8(m_sys + "/class/hwmon"));
-        for (const QString& sensor : dir.entryList({QStringLiteral("hwmon*")}, QDir::Dirs)) {
-            const QByteArray base = dir.filePath(sensor).toUtf8();
-            const QByteArray name = read(base + "/name").trimmed();
-            if (name == "k10temp" || name == "zenpower" || name == "coretemp" || name == "cpu_thermal") {
-                m_cpuTemperaturePath = base + "/temp1_input";
-                break;
-            }
-        }
-    }
+    if (!m_hwmonScanned)
+        findSensors();
     if (!m_cpuTemperaturePath.isEmpty())
         out.cpu.temperature = parseMilliDegrees(read(m_cpuTemperaturePath));
+    // A sensor on a sleeping device is not asked: a GPU would wake for it.
+    QByteArray status, verdict;
+    for (const Sensor& sensor : m_sensors) {
+        if (sensor.status != status) {
+            status = sensor.status;
+            verdict = read(status).trimmed();
+        }
+        if (!verdict.isEmpty() && verdict != "active" && verdict != "unsupported")
+            continue;
+        if (const auto celsius = parseMilliDegrees(read(sensor.path)))
+            out.temps.push_back({sensor.name, *celsius});
+    }
     return out;
+}
+
+void SystemSampler::findSensors()
+{
+    m_hwmonScanned = true;
+    const QDir dir(QString::fromUtf8(m_sys + "/class/hwmon"));
+    for (const QString& chip : dir.entryList({QStringLiteral("hwmon*")}, QDir::Dirs)) {
+        const QByteArray base = dir.filePath(chip).toUtf8();
+        const QByteArray name = read(base + "/name").trimmed();
+        if (m_cpuTemperaturePath.isEmpty()
+            && (name == "k10temp" || name == "zenpower" || name == "coretemp" || name == "cpu_thermal"))
+            m_cpuTemperaturePath = base + "/temp1_input";
+        const QStringList inputs = QDir(QString::fromUtf8(base)).entryList({QStringLiteral("temp*_input")}, QDir::Files, QDir::Name);
+        for (const QString& input : inputs) {
+            const QByteArray path = base + '/' + input.toUtf8();
+            const QByteArray label = read(path.chopped(5) + "label").trimmed(); // temp1_input, temp1_label
+            QString title = QString::fromUtf8(label.isEmpty() ? name : name + ' ' + label);
+            // Two drives are both "nvme Composite": the second says which it is.
+            const auto taken = [&](const Sensor& s) { return s.name == title; };
+            if (std::ranges::any_of(m_sensors, taken))
+                title += QStringLiteral(" (%1)").arg(chip);
+            m_sensors.push_back({title, path, base + "/device/power/runtime_status"});
+        }
+    }
 }
 
 } // namespace core

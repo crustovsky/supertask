@@ -216,12 +216,17 @@ std::vector<PerformanceTab::Device> PerformanceTab::devices() const
         if (it == m_history->npus.end())
             continue;
         const bool usage = it->second.usage.size() > 0;
-        QString value = npu.usage ? format::percent(*npu.usage) : npu.memory ? format::bytes(*npu.memory) : QString();
+        QString value = npu.usage && !npu.sleeping ? format::percent(*npu.usage)
+                        : npu.memory ? format::bytes(*npu.memory) : QString();
         if (npu.sleeping)
             value = value.isEmpty() ? QStringLiteral("Sleeping") : QStringLiteral("Sleeping  ·  %1").arg(value);
         list.push_back({QStringLiteral("npu:") + npu.name, QStringLiteral("NPU"), theme::GraphGpu,
                         usage ? &it->second.usage : &it->second.memory, value, usage ? 100.0 : 0.0, 64.0 * 1024 * 1024});
     }
+    // One entry for every sensor: its small graph follows the hottest.
+    if (const auto hottest = std::ranges::max_element(now.temps, {}, &core::TempState::celsius); hottest != now.temps.end())
+        list.push_back({QStringLiteral("temps"), QStringLiteral("Temperatures"), theme::GraphTemperature,
+                        &m_history->hottest, degrees(hottest->celsius)});
     return list;
 }
 
@@ -348,18 +353,21 @@ void PerformanceTab::layoutStats()
         m_stats->setText(html);
 }
 
-void PerformanceTab::showGrid(const std::vector<std::pair<QString, const core::History*>>& graphs, bool captions)
+void PerformanceTab::showGrid(const std::vector<std::pair<QString, const core::History*>>& graphs, theme::Color color,
+                              bool captions)
 {
     m_coreBox->setVisible(!graphs.empty());
     if (m_coreGraphs.size() != graphs.size() || m_gridCaptions != captions) {
         qDeleteAll(m_coreGraphs);
         m_coreGraphs.clear();
         m_gridCaptions = captions;
-        // Engines are few and stand side by side; cores fill a block.
-        const int columns = captions ? int(graphs.size())
-                                     : std::max(1, int(std::ceil(std::sqrt(double(graphs.size()) * 1.6))));
+        // Engines and sensors stand side by side, four to a line at most
+        // and the lines even; cores fill a block.
+        const int count = int(graphs.size()), lines = (count + 3) / 4;
+        const int columns = captions ? (count + lines - 1) / std::max(1, lines)
+                                     : std::max(1, int(std::ceil(std::sqrt(double(count) * 1.6))));
         for (size_t i = 0; i < graphs.size(); ++i) {
-            auto* graph = new Graph(captions ? theme::GraphGpu : theme::GraphCpu, m_coreBox);
+            auto* graph = new Graph(color, m_coreBox);
             graph->setCompact(true);
             graph->setTop(100);
             m_coreGrid->addWidget(graph, int(i) / columns, int(i) % columns);
@@ -367,8 +375,9 @@ void PerformanceTab::showGrid(const std::vector<std::pair<QString, const core::H
         }
     }
     for (size_t i = 0; i < graphs.size(); ++i) {
+        m_coreGraphs[i]->setColor(color);
         m_coreGraphs[i]->setSeries(graphs[i].second);
-        m_coreGraphs[i]->setToolTip(graphs[i].first);
+        m_coreGraphs[i]->setToolTip(captions ? QString() : graphs[i].first); // a caption says it already
         m_coreGraphs[i]->setCaption(captions ? graphs[i].first : QString());
     }
 }
@@ -405,7 +414,7 @@ void PerformanceTab::showGpu(const QString& name)
             if (!g.sleeping)
                 for (const auto& [engine, past] : history->second.engines)
                     engines.emplace_back(engine, &past);
-            showGrid(engines, true);
+            showGrid(engines, theme::GraphGpu, true);
         }
         if (g.sleeping) {
             // Asking a sleeping GPU anything wakes it, so nothing is asked.
@@ -441,8 +450,8 @@ void PerformanceTab::showNpu(const QString& name)
             continue;
         m_title->setText(QStringLiteral("NPU"));
         m_subtitle->setText(n.model);
-        // amdxdna counts no working time, only memory; a driver that does
-        // count it gets the percentage graph.
+        // Utilisation where there is a figure for it (the SMU's on an AMD
+        // APU, or a driver's engine time); otherwise the memory held.
         const bool usage = history != m_history->npus.end() && history->second.usage.size() > 0;
         if (history != m_history->npus.end()) {
             // Memory comes in powers of two; so does the top of its graph.
@@ -454,13 +463,37 @@ void PerformanceTab::showNpu(const QString& name)
         }
         m_scale->setText(usage ? QStringLiteral("% utilisation  100%")
                                : QStringLiteral("Memory held by its clients  %1").arg(format::bytes(quint64(m_graph->top()))));
-        QString held;
+        QString held, watts, clock;
         if (const std::optional<quint64> memory = n.memory)
             held = format::bytes(*memory);
+        if (const std::optional<double> power = n.watts)
+            watts = QStringLiteral("%1 W").arg(*power, 0, 'f', 1);
+        if (const std::optional<double> mhz = n.mhz)
+            clock = QStringLiteral("%1 MHz").arg(std::lround(*mhz));
         setStats({{QStringLiteral("State"), n.sleeping ? QStringLiteral("Sleeping") : QStringLiteral("Active")},
                                 {QStringLiteral("Utilisation"), orBlank(n.usage, format::percent)},
-                                {QStringLiteral("Memory in use"), held}});
+                                {QStringLiteral("Memory in use"), held},
+                                {QStringLiteral("Power"), watts},
+                                {QStringLiteral("Clock"), clock}});
     }
+}
+
+void PerformanceTab::showTemperatures()
+{
+    m_title->setText(QStringLiteral("Temperatures"));
+    m_subtitle->clear();
+    m_scale->setText(QStringLiteral("Each sensor  100 °C"));
+    // A graph for each sensor, its reading in the caption. One that was
+    // not read this time (its device sleeps) keeps its past and says so.
+    std::vector<std::pair<QString, const core::History*>> sensors;
+    for (const auto& [name, past] : m_history->temps) {
+        const auto& now = m_history->latest.temps;
+        const auto read = std::ranges::find(now, name, &core::TempState::name);
+        sensors.emplace_back(QStringLiteral("%1  %2").arg(name, read != now.end() ? degrees(read->celsius) : QStringLiteral("Sleeping")),
+                             &past);
+    }
+    showGrid(sensors, theme::GraphTemperature, true);
+    setStats({});
 }
 
 void PerformanceTab::showDetail()
@@ -471,15 +504,16 @@ void PerformanceTab::showDetail()
     const bool net = m_shown.startsWith(QLatin1String("net:"));
     const bool gpu = m_shown.startsWith(QLatin1String("gpu:"));
     const bool npu = m_shown.startsWith(QLatin1String("npu:"));
+    const bool temps = m_shown == QLatin1String("temps");
     const QString name = m_shown.section(QLatin1Char(':'), 1, -1); // a PCI address has colons of its own
     m_coreToggle->setVisible(cpu);
     std::vector<std::pair<QString, const core::History*>> cores;
     if (cpu && m_perCore)
         for (size_t i = 0; i < m_history->cores.size(); ++i)
             cores.emplace_back(QStringLiteral("CPU %1").arg(i), &m_history->cores[i]);
-    m_graph->setVisible(cores.empty());
-    if (!gpu)
-        showGrid(cores, false);
+    m_graph->setVisible(cores.empty() && !temps);
+    if (!gpu && !temps)
+        showGrid(cores, theme::GraphCpu, false);
     for (QWidget* widget : std::initializer_list<QWidget*>{m_secondCaption, m_secondScale, m_second})
         widget->setVisible(disk);
     m_graph->setTop(100);
@@ -523,6 +557,8 @@ void PerformanceTab::showDetail()
         m_title->setText(disk ? QStringLiteral("Disk (%1)").arg(name) : name);
     } else if (gpu || npu) {
         gpu ? showGpu(name) : showNpu(name);
+    } else if (temps) {
+        showTemperatures();
     }
     m_graph->update();
 

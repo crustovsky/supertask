@@ -95,6 +95,13 @@ struct NetState {
     QString state;
 };
 
+// One hwmon sensor, named as the kernel names it: the chip, then the
+// sensor's label where it has one ("k10temp Tctl").
+struct TempState {
+    QString name;
+    double celsius = 0;
+};
+
 struct Performance {
     CpuState cpu;
     MemoryState memory;
@@ -104,6 +111,7 @@ struct Performance {
     bool detail = false;
     std::vector<GpuState> gpus;
     std::vector<NpuState> npus;
+    std::vector<TempState> temps; // those that could be read, in the kernel's order
 };
 
 class SystemSampler {
@@ -141,7 +149,15 @@ private:
     QHash<QByteArray, DiskKnown> m_disks;
     QHash<QByteArray, NetKnown> m_nets;
     QString m_model;
+    struct Sensor {
+        QString name;
+        QByteArray path;
+        QByteArray status; // the power/runtime_status of the device it sits on
+    };
+    void findSensors();
+
     QByteArray m_cpuTemperaturePath;
+    std::vector<Sensor> m_sensors;
     bool m_hwmonScanned = false;
     DrmProbe m_drm;
 };

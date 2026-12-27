@@ -59,7 +59,8 @@ menu beside it.
 ![Apps with their processes, and what each one uses](docs/screenshots/processes.png)
 
 **Performance.** CPU (whole or per core), memory, each drive, each
-network interface, each GPU with one graph per engine, and the NPU.
+network interface, each GPU with one graph per engine, the NPU, and the
+temperature of every sensor over the last minute.
 
 **Services.** systemd's services, the system's and yours: start, stop,
 restart, enable, disable. "Go to process" and "Go to service" jump
