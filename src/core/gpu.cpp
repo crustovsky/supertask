@@ -49,7 +49,29 @@ std::optional<quint16> hexId(const QByteArray& text)
     return ok && value <= 0xffff ? std::optional<quint16>(quint16(value)) : std::nullopt;
 }
 
+quint16 wordAt(QByteArrayView data, qsizetype at)
+{
+    return quint16(quint8(data[at]) | quint8(data[at + 1]) << 8);
+}
+
 } // namespace
+
+std::optional<ApuMetrics> parseGpuMetrics(QByteArrayView data)
+{
+    // Offsets into struct gpu_metrics_v3_0, counted from the kernel source
+    // with the padding the compiler adds, and checked against the 264
+    // bytes a Strix Point prints. Little-endian: amdgpu's APUs are x86.
+    constexpr qsizetype Size = 264, IpuActivity = 46, IpuColumns = 8, IpuPower = 116, IpuClock = 180;
+    if (data.size() < Size || wordAt(data, 0) < Size || data[2] != 3 || data[3] != 0)
+        return std::nullopt;
+    ApuMetrics metrics;
+    for (qsizetype column = 0; column < IpuColumns; ++column)
+        metrics.npuBusy = std::max(metrics.npuBusy, double(wordAt(data, IpuActivity + 2 * column)));
+    metrics.npuBusy = std::min(100.0, metrics.npuBusy);
+    metrics.npuWatts = wordAt(data, IpuPower) / 1000.0; // mW
+    metrics.npuMhz = wordAt(data, IpuClock);
+    return metrics;
+}
 
 QString parsePciName(QByteArrayView ids, quint16 vendor, quint16 device)
 {
@@ -134,7 +156,8 @@ void DrmProbe::sample(std::vector<GpuState>& gpus, std::vector<NpuState>& npus)
 {
     if (!m_found)
         find();
-    for (const Known& known : m_devices) {
+    std::optional<ApuMetrics> apu;
+    for (const Known& known : m_devices) { // the cards first, then the NPUs
         // Reading this file wakes nothing. A device without runtime power
         // management says "unsupported", or has no such file.
         const QByteArray status = readSmall(known.base + "/power/runtime_status");
@@ -144,6 +167,17 @@ void DrmProbe::sample(std::vector<GpuState>& gpus, std::vector<NpuState>& npus)
             npu.name = known.name;
             npu.model = known.model;
             npu.sleeping = sleeping;
+            // Read from the GPU, so asked of the NPU even while it sleeps:
+            // measured, that neither wakes it nor keeps it awake. Asleep it
+            // does no work; its power and clock are then only the SMU's
+            // filter running out.
+            if (apu && known.driver.startsWith(QLatin1String("amdxdna"))) {
+                npu.usage = sleeping ? 0.0 : apu->npuBusy;
+                if (!sleeping) {
+                    npu.watts = apu->npuWatts;
+                    npu.mhz = apu->npuMhz;
+                }
+            }
             npus.push_back(std::move(npu));
             continue;
         }
@@ -159,6 +193,9 @@ void DrmProbe::sample(std::vector<GpuState>& gpus, std::vector<NpuState>& npus)
             gpu.vramTotal = numberIn<quint64>(known.base + "/mem_info_vram_total");
             gpu.sharedUsed = numberIn<quint64>(known.base + "/mem_info_gtt_used");
             gpu.sharedTotal = numberIn<quint64>(known.base + "/mem_info_gtt_total");
+            if (!apu && known.driver == QLatin1String("amdgpu"))
+                if (QFile file(QString::fromUtf8(known.base + "/gpu_metrics")); file.open(QIODevice::ReadOnly))
+                    apu = parseGpuMetrics(file.read(4096));
             if (!known.hwmon.isEmpty()) {
                 if (const auto milli = numberIn<qint64>(known.hwmon + "/temp1_input"))
                     gpu.temperature = double(*milli) / 1000.0;
@@ -198,7 +235,7 @@ void attachDrm(std::vector<GpuState>& gpus, std::vector<NpuState>& npus, const s
                 continue;
             npu.memory = device.memory;
             if (device.rates && !device.engines.empty())
-                npu.usage = std::min(100.0, busiest);
+                npu.usage = std::min(100.0, std::max(npu.usage.value_or(0), busiest));
         }
     }
 }

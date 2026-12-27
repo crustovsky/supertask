@@ -143,9 +143,16 @@ A list on the left with small graphs, the selected device large on the right.
 - **Disk:** per drive: active time, read, write, temperature
 - **Network:** per interface: send, receive, link speed
 - **GPU:** one graph per engine, VRAM, power, temperature
-- **NPU:** usage and memory where the driver has them; hidden without an NPU
+- **NPU:** usage, power, clock and memory where there is a figure for them;
+  hidden without an NPU
+- **Temperatures:** every hwmon sensor, a graph each, named by what its chip
+  is and the sensor's label ("CPU Tctl" for k10temp's); an unknown chip keeps
+  its driver's name. The list shows the hottest and names it
+  Each can be switched off, from the Sensors button or a right-click of the
+  page; `state.ini` remembers which. One switched off is still read
 
-Temperatures come from hwmon (NVML for Nvidia).
+Temperatures come from hwmon (NVML for Nvidia). A sensor whose device is
+runtime suspended is not read.
 
 Text never sets the width of the tab: the model name is cut with an ellipsis
 and the figures take as many to a line as fit, four at most.
@@ -163,8 +170,13 @@ and the figures take as many to a line as fit, four at most.
   hwmon or the fdinfo of its clients. If suspended, show "Sleeping" and read
   nothing else
 - NPU: amdxdna reports memory per client and no working time, so the NPU
-  column and graph show memory. Its fdinfo is read while it sleeps: measured,
-  that does not wake it
+  column shows memory. Its fdinfo is read while it sleeps: measured, that
+  does not wake it
+- NPU usage is the device's, from the SMU: `gpu_metrics` of the APU's GPU,
+  format 3.0 only, the busiest column. It is read from the GPU (never a
+  sleeping one), which measured neither wakes the NPU nor keeps it awake.
+  The layout of that file comes from the kernel's `kgd_pp_interface.h`,
+  never from memory. Without the figure the graph shows memory
 
 ## Services tab
 
@@ -272,9 +284,7 @@ performance, admin mode, services, per-process network, GPU and NPU.
 
 - NVML for Nvidia: needs a machine with the card
 - Intel `xe`: it prints engine cycles, not nanoseconds, and is not read
-- NPU usage: amdxdna prints none per client. `gpu_metrics` on the GPU device
-  carries an NPU busy figure (amdgpu_top reads it); its layout must be taken
-  from the kernel source, not from memory
+- NPU usage per process: amdxdna prints none per client
 - UDP per process: eBPF, in admin mode only
 - Never run by hand so far: a system unit action through polkit, a session
   without Hyprland

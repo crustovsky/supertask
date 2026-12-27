@@ -104,7 +104,14 @@ void Graph::paintEvent(QPaintEvent*)
     painter.setRenderHint(QPainter::Antialiasing, false);
     if (!m_caption.isEmpty()) {
         painter.setPen(theme::color(theme::Dim));
-        painter.drawText(area.adjusted(6, 3, -6, -3), Qt::AlignLeft | Qt::AlignTop, m_caption);
+        // A little smaller than the text around the graph, and cut where
+        // the graph ends: a caption never runs into its neighbour.
+        QFont small = font();
+        small.setPointSizeF(small.pointSizeF() * 0.85);
+        painter.setFont(small);
+        const QRectF room = area.adjusted(6, 3, -6, -3);
+        painter.drawText(room, Qt::AlignLeft | Qt::AlignTop,
+                         painter.fontMetrics().elidedText(m_caption, Qt::ElideRight, int(room.width())));
     }
     painter.setPen(line);
     painter.drawRect(area);

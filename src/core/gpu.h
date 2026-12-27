@@ -30,9 +30,23 @@ struct NpuState {
     QString name;
     QString model;
     bool sleeping = false;
-    std::optional<double> usage;   // percent, where the driver counts engine time
+    std::optional<double> usage;   // percent: the SMU's figure, or the driver's engine time
     std::optional<quint64> memory; // bytes held by the readable clients
+    std::optional<double> watts;
+    std::optional<double> mhz;
 };
+
+// What the SMU of an AMD APU measures for its NPU. amdxdna counts no working
+// time, so this is the only usage figure there is: for the whole device,
+// not per process.
+struct ApuMetrics {
+    double npuBusy = 0; // percent, the busiest column
+    double npuWatts = 0;
+    double npuMhz = 0;
+};
+// amdgpu's gpu_metrics file. Only format 3.0 (struct gpu_metrics_v3_0 in
+// the kernel's kgd_pp_interface.h) carries the NPU; anything else is nothing.
+std::optional<ApuMetrics> parseGpuMetrics(QByteArrayView data);
 
 // The name pci.ids gives a device, the part in brackets where there is
 // one ("Radeon 880M / 890M"). Empty when the file does not know it.

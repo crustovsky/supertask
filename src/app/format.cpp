@@ -2,11 +2,18 @@
 
 #include <QLocale>
 
+#include <cmath>
+
 namespace format {
 
 QString percent(double value)
 {
     return QLocale().toString(value, 'f', 1) + QLatin1Char('%');
+}
+
+QString degrees(const std::optional<double>& celsius)
+{
+    return celsius ? QStringLiteral("%1 °C").arg(std::lround(*celsius)) : QString();
 }
 
 QString megabytes(quint64 bytes)

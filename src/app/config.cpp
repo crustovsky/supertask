@@ -72,5 +72,6 @@ void Config::writeDefaults(const QString& path)
                "; Single colours of the theme, as \"#rrggbb\" in quotes. The names:\n"
                "; window base alternate text dim button highlight highlighted-text border\n"
                "; bar bar-text danger graph-cpu graph-memory graph-disk graph-network graph-gpu\n"
+               "; graph-temperature\n"
                ";highlight=\"#f5c2e7\"\n");
 }

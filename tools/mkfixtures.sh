@@ -134,6 +134,16 @@ put class/hwmon/hwmon1/name acpitz
 put class/hwmon/hwmon1/temp1_input 20000
 put class/hwmon/hwmon5/name k10temp
 put class/hwmon/hwmon5/temp1_input 45125
+put class/hwmon/hwmon5/temp1_label Tctl
+put class/hwmon/hwmon5/temp2_input junk
+put class/hwmon/hwmon9/name nvme
+put class/hwmon/hwmon9/temp1_input 31000
+put class/hwmon/hwmon9/temp1_label Composite
+put class/hwmon/hwmon8/name mt7921_phy0
+put class/hwmon/hwmon8/temp1_input 44000
+put class/hwmon/hwmon10/name nvme
+put class/hwmon/hwmon10/temp1_input 32000
+put class/hwmon/hwmon10/temp1_label Composite
 put class/net/wlan0/device/uevent DRIVER=test
 put class/net/wlan0/type 1
 put class/net/wlan0/operstate up
@@ -175,12 +185,26 @@ put $G/hwmon/hwmon4/name amdgpu
 put $G/hwmon/hwmon4/temp1_input 43000
 put $G/hwmon/hwmon4/power1_input 7500000
 put $G/hwmon/hwmon4/freq1_input 1240000000
+ln -s ../.. sys/$G/hwmon/hwmon4/device
+ln -s ../../$G/hwmon/hwmon4 sys/class/hwmon/hwmon4
+# gpu_metrics, format 3.0: 264 bytes, all zero but the header, two of the
+# eight NPU columns (40% and 42%), the NPU's power (1250 mW) and its clock
+# (1500 MHz).
+{
+    printf '\010\001\003\000'; head -c 42 /dev/zero
+    printf '\050\000\052\000'; head -c 12 /dev/zero; head -c 54 /dev/zero
+    printf '\342\004'; head -c 62 /dev/zero
+    printf '\334\005'; head -c 82 /dev/zero
+} > sys/$G/gpu_metrics
 G=devices/pci0000:00/0000:01:00.0
 put $G/vendor 0x1002
 put $G/device 0xffff
 put $G/power/runtime_status suspended
 put $G/gpu_busy_percent 99
+put $G/hwmon/hwmon7/name amdgpu
 put $G/hwmon/hwmon7/temp1_input 99000
+ln -s ../.. sys/$G/hwmon/hwmon7/device
+ln -s ../../$G/hwmon/hwmon7 sys/class/hwmon/hwmon7
 N=devices/pci0000:00/0000:63:00.1
 put $N/power/runtime_status suspended
 put $N/vbnv "NPU Made Up"

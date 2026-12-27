@@ -26,6 +26,7 @@ enum Color {
     GraphDisk,
     GraphNetwork,
     GraphGpu,
+    GraphTemperature,
     ColorCount
 };
 

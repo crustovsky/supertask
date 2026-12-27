@@ -38,6 +38,7 @@ const Entry table[ColorCount] = {
     {"graph-disk", "#a6e3a1", None},
     {"graph-network", "#fab387", None},
     {"graph-gpu", "#f9e2af", None},
+    {"graph-temperature", "#eba0ac", None},
 };
 
 QColor colors[ColorCount];
